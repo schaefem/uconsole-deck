@@ -21,3 +21,6 @@ deck = "deck.__main__:main"
 
 [tool.setuptools.packages.find]
 include = ["deck*"]
+
+[tool.setuptools.package-data]
+deck = ["data/*.gz"]
