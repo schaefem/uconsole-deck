@@ -48,9 +48,10 @@ DataTable > .datatable--cursor {{ background: {ORANGE}; color: #000000; }}
 .menuhint {{ width: auto; color: #3A2000; }}
 
 .menu {{ height: auto; max-height: 95%; border: thick {ORANGE}; background: #0A0500; }}
-#tiles {{ height: auto; grid-gutter: 0 1; padding: 1 1 0 1; grid-rows: 6; }}
+#tilescroll {{ height: auto; scrollbar-color: {ORANGE}; scrollbar-background: #1A0E00; scrollbar-size-vertical: 1; }}
+#tiles {{ height: auto; grid-gutter: 0 1; padding: 1 1 0 1; grid-rows: 7; }}
 .tile {{
-    height: 6; width: 21; content-align: center middle; text-align: center;
+    height: 7; width: 23; content-align: center middle; text-align: center;
     border: round #5A3508; border-title-color: {ORANGE}; border-title-style: bold;
     color: {ORANGE}; background: #0A0500;
 }}

@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Startet uConsole Deck im Vollbild – passend zum Grafiksystem.
+# Schriftgröße anpassbar:  DECK_FONT_SIZE=12 deck-launch
+DECK="$HOME/.venvs/deck/bin/deck"
+TITLE="uConsole Deck"
+SIZE="${DECK_FONT_SIZE:-11}"
+
+# Wayland (Raspberry Pi OS Bookworm mit labwc/wayfire): foot kann echtes Vollbild
+if [ -n "$WAYLAND_DISPLAY" ] && command -v foot >/dev/null; then
+  exec foot --fullscreen --title "$TITLE" --app-id uconsole-deck \
+    -o "font=monospace:size=$SIZE" "$DECK" "$@"
+fi
+
+# X11: xterm mit -fullscreen
+if command -v xterm >/dev/null; then
+  exec env COLORTERM=truecolor xterm -fullscreen -T "$TITLE" -fa Monospace -fs "$SIZE" \
+    -bg black -fg '#FF8C1A' -bc -xrm 'XTerm*allowWindowOps: true' -e "$DECK" "$@"
+fi
+
+if command -v xfce4-terminal >/dev/null; then
+  exec xfce4-terminal --fullscreen --hide-menubar --hide-scrollbar --title "$TITLE" -x "$DECK" "$@"
+fi
+
+# Notlösung: LXTerminal (dort mit F11 auf Vollbild schalten)
+exec lxterminal -t "$TITLE" -e "$DECK" "$@"

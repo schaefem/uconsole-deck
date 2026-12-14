@@ -23,6 +23,10 @@ deck --demo     # simulierte Geräte, ohne Bluetooth
 Bei einem privaten Repo stattdessen erst `git clone` (mit Token oder SSH-Key) ausführen
 und dann `bash ~/uconsole-deck/install.sh <url>` aufrufen.
 
+## Vollbild
+
+Der Desktop-Starter ruft `deck-launch` auf: unter Wayland mit `foot --fullscreen`, unter X11 mit `xterm -fullscreen`. Schriftgröße: `DECK_FONT_SIZE=12 deck-launch`.
+
 ## Updates
 
 - **Im Deck:** System → Statuszeile zeigt „UPDATE VERFÜGBAR“ → `u` installieren → `r` neu starten

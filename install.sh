@@ -8,7 +8,7 @@ REPO_URL="${1:?Bitte Repo-URL angeben}"
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
-sudo apt-get install -y git bluez python3-venv python3-dev
+sudo apt-get install -y git bluez python3-venv python3-dev foot xterm
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
@@ -31,6 +31,7 @@ done
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/deck" "$HOME/.local/bin/deck"
+ln -sf "$DIR/scripts/deck-launch" "$HOME/.local/bin/deck-launch"
 
 # ~/.local/bin in den PATH aufnehmen, falls noch nicht vorhanden
 if ! grep -qs 'HOME/.local/bin' "$HOME/.bashrc"; then
@@ -51,7 +52,7 @@ cat > "$HOME/.local/share/applications/uconsole-deck.desktop" <<EOD
 Type=Application
 Name=uConsole Deck
 Comment=Modulares Terminal-Multitool
-Exec=x-terminal-emulator -e $VENV/bin/deck
+Exec=$HOME/.local/bin/deck-launch
 Icon=$HOME/.local/share/icons/uconsole-deck.svg
 Terminal=false
 Categories=Utility;

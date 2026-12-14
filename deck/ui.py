@@ -4,34 +4,35 @@ from __future__ import annotations
 
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Grid, Horizontal, Vertical
+from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Static
 
-# ASCII-Icons: je 3 Zeilen × 5 Zeichen, reines ASCII (rendert in jedem Terminal-Font)
-ICONS: dict[str, tuple[str, str, str]] = {
-    "app.pop_screen": ("  /  ", " <---", "  \\  "),
-    "app.quit":       ("\\   /", "  X  ", "/   \\"),
-    "locate":         ("\\ | /", "-(o)-", "/ | \\"),
-    "probe":          (" ,-. ", " | | ", "[=#=]"),
-    "toggle_pause":   (" | | ", " | | ", " | | "),
-    "hide":           ("   / ", "<(o)>", " /   "),
-    "unhide":         ("     ", "<(o)>", "     "),
-    "toggle_sort":    (" ^ | ", " | | ", " | v "),
-    "toggle_named":   (" ___ ", "|Abc|", " ''' "),
-    "clear":          (" ___ ", "|\\|/|", "|_|_|"),
-    "reset_peak":     ("  ^  ", " / \\ ", "/   \\"),
-    "faster":         ("  |  ", "--+--", "  |  "),
-    "slower":         ("     ", "-----", "     "),
-    "rescan":         (" .-> ", "|   |", " <-' "),
-    "reload":         (" .-> ", "|   |", " <-' "),
-    "update":         ("  |  ", " \\|/ ", " === "),
-    "check":          (" .-. ", "   / ", "  o  "),
-    "restart":        (" .-. ", "|   <", " '-' "),
-    "radio":          (" ||| ", "[###]", " ||| "),
-    "details":        (" ___ ", "|===|", "|___|"),
+# Icons: bis zu 4 Zeilen × 11 Zeichen aus Block- und Rahmenzeichen
+# (rendern in jedem gängigen Monospace-Font, z. B. DejaVu Sans Mono)
+ICONS: dict[str, tuple[str, ...]] = {
+    "app.pop_screen": ("    ▄█     ", "  ▄████████", "  ▀████████", "    ▀█     "),
+    "app.quit":       ("   ▄ █ ▄   ", "  █  █  █  ", "  █     █  ", "   ▀▄▄▄▀   "),
+    "locate":         ("     │     ", "  ╭──┴──╮  ", "──┤ (●) ├──", "  ╰──┬──╯  "),
+    "probe":          ("   ╭───╮   ", "   │   │   ", "  ███████  ", "  ███▀███  "),
+    "toggle_pause":   ("  ██   ██  ", "  ██   ██  ", "  ██   ██  ", "  ██   ██  "),
+    "hide":           (" ╲         ", "  ╲▄▀▀▀▀▄  ", " ▄▀╲(●) ▀▄ ", "   ▀▀╲▀▀▀  "),
+    "unhide":         ("           ", "  ▄▀▀▀▀▀▄  ", " ▄▀ (●) ▀▄ ", "  ▀▀▀▀▀▀▀  "),
+    "toggle_sort":    ("  ▲  ▆▆▆▆▆ ", "  █  ▅▅▅▅  ", "  █  ▃▃▃   ", "  ▼  ▁▁    "),
+    "toggle_named":   ("           ", " ╭───────╮ ", " │ A b c │ ", " ╰───────╯ "),
+    "clear":          ("    ▄▄▄    ", " ▀▀▀▀▀▀▀▀▀ ", "  █ █ █ █  ", "  ▀▀▀▀▀▀▀  "),
+    "reset_peak":     ("     ▲     ", "    ▟█▙    ", "   ▟███▙   ", "  ▟█████▙  "),
+    "faster":         ("           ", " ██▄  ██▄  ", " ████▄████▄", " ██▀  ██▀  "),
+    "slower":         ("           ", "  ▄██  ▄██ ", "▄████▄████ ", "  ▀██  ▀██ "),
+    "rescan":         ("  ╭─────▶  ", "  │     │  ", "  │     │  ", "  ◀─────╯  "),
+    "reload":         ("  ╭─────▶  ", "  │     │  ", "  │     │  ", "  ◀─────╯  "),
+    "update":         ("    ███    ", "    ███    ", "  ▀█████▀  ", " ▄▄▄▀█▀▄▄▄ "),
+    "check":          ("  ▄▀▀▀▄    ", "  █ ? █    ", "  ▀▄▄▄▀▄   ", "       ▀▄  "),
+    "restart":        ("   ▄▀▀▀▀▶  ", "  █        ", "  █     █  ", "   ▀▄▄▄▀   "),
+    "radio":          ("  ╷╷╷╷╷╷   ", " ┌┴┴┴┴┴┴┐  ", " ┤ ▓▓▓▓ ├  ", " └┬┬┬┬┬┬┘  "),
+    "details":        (" ┌───────┐ ", " │ ▬▬▬▬  │ ", " │ ▬▬▬   │ ", " └───────┘ "),
 }
-FALLBACK = (" .-. ", " |?| ", " '-' ")
+FALLBACK = ("  ╭─────╮  ", "  │  ?  │  ", "  │     │  ", "  ╰─────╯  ")
 
 # Längere Erklärung je Aktion (optional)
 HELP: dict[str, str] = {
@@ -90,7 +91,8 @@ class Tile(Static, can_focus=True):
     """Eine Kachel im Menü: Icon, Beschriftung, Taste im Rahmen."""
 
     def __init__(self, key: str, action: str, label: str) -> None:
-        icon = ICONS.get(action, FALLBACK)
+        icon = list(ICONS.get(action, FALLBACK))
+        icon = [""] * (4 - len(icon)) + icon
         super().__init__("\n".join(icon) + f"\n{label}", classes="tile", markup=False)
         self.key = key
         self.action = action
@@ -117,15 +119,19 @@ class MenuScreen(ModalScreen[str | None]):
 
     def compose(self) -> ComposeResult:
         width = self.app.size.width
-        self.cols = max(1, min(4, len(self.entries), (width - 6) // 22))
+        self.cols = max(1, min(4, len(self.entries), (width - 6) // 24))
         with Vertical(classes="menu") as box:
-            box.styles.width = max(self.cols * 22 + 4, 52)
+            box.styles.width = max(self.cols * 24 + 6, 52)
             yield Static(f"MENÜ · {self.title_}", classes="title")
-            grid = Grid(id="tiles")
-            grid.styles.grid_size_columns = self.cols
-            with grid:
-                for key, action, label in self.entries:
-                    yield Tile(key, action, label)
+            # Passt nicht alles aufs Display, wird der Kachelbereich scrollbar
+            scroll = VerticalScroll(id="tilescroll")
+            scroll.styles.max_height = max(8, self.app.size.height - 9)
+            with scroll:
+                grid = Grid(id="tiles")
+                grid.styles.grid_size_columns = self.cols
+                with grid:
+                    for key, action, label in self.entries:
+                        yield Tile(key, action, label)
             yield Static("", id="tilehelp", classes="status")
             if self.legend:
                 yield Static(self.legend, classes="legend")
@@ -140,6 +146,7 @@ class MenuScreen(ModalScreen[str | None]):
     def on_descendant_focus(self, event) -> None:
         if isinstance(event.widget, Tile):
             self.query_one("#tilehelp", Static).update(HELP.get(event.widget.action, ""))
+            event.widget.scroll_visible(animate=False)
 
     def _move(self, delta: int) -> None:
         tiles = list(self.query(Tile))
