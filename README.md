@@ -6,6 +6,7 @@ Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole.
 |-------|----------|
 | **BT**  Bluetooth-Scanner | BLE-Geräte mit Typ, Hersteller, Adress-Art (◆ fest / ◇ zufällig / ✓ gekoppelt); Ortung; OUI-Abfrage; Sicherheits-Test (GATT-Attribute, Pairing) |
 | **WLN** WLAN-Scanner | Netze mit Band, Kanal, Verschlüsselung (○ offen / ◐ WEP / ● WPA); Access Points orten |
+| **CAM** Kamera-Suche | WLAN wählen → alle Geräte darin mit Hersteller und Upload; Kameras (Espressif, Tuya, Hikvision …, dauerhafter Upload) werden markiert und lassen sich orten. Braucht einen WLAN-Stick mit **Monitor-Modus** (z. B. MT7612U, MT7921AU, AR9271) |
 | **SUB** Sub-GHz | Flipper Zero per USB: Band-Hopping 315/433/868/915 MHz, empfangene Signale sammeln (nur Empfang) |
 | **SYS** System | Akku, Adapter, Funkchip-Check (CC1101/nRF24 am All-In-One-Board), Update |
 
@@ -74,4 +75,6 @@ melden sich über den Entry Point `uconsole_deck.modules` an.
 
 - **WLAN** nutzt `nmcli` (ohne Root). Fehlt NetworkManager, wird `iw` verwendet – das braucht Root.
 - **Sicherheits-Test** verbindet sich aktiv mit dem Gerät und versucht ein Pairing (danach wieder entfernt) – nur mit eigenen Geräten verwenden.
+- **Kamera-Markierung (CAM)** in BT- und WLAN-Liste: Offline-Herstellerdatenbank (IEEE-OUI) + typische Kamera-Namen.
+- **Kamera-Suche** nutzt den Helfer `/usr/local/lib/uconsole-deck/deck-sniff` (root, per sudo-Regel nur dieses Programm). Er liest nur Kopfdaten (MAC, Größe, Signal), keine Inhalte. Nur zum Prüfen von Räumen nutzen, in denen man sich selbst aufhält.
 - **Funkchip-Check** auch im Terminal: `deck --detect-radio`

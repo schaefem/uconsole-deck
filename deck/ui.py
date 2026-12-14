@@ -30,6 +30,8 @@ ICONS: dict[str, tuple[str, ...]] = {
     "check":          ("  ▄▀▀▀▄    ", "  █ ? █    ", "  ▀▄▄▄▀▄   ", "       ▀▄  "),
     "restart":        ("   ▄▀▀▀▀▶  ", "  █        ", "  █     █  ", "   ▀▄▄▄▀   "),
     "radio":          ("  ╷╷╷╷╷╷   ", " ┌┴┴┴┴┴┴┐  ", " ┤ ▓▓▓▓ ├  ", " └┬┬┬┬┬┬┘  "),
+    "choose":         ("  ▄▄▄▄▄▄▄  ", " █ ((·)) █ ", "  ▀▀▀█▀▀▀  ", "     ▀     "),
+    "back":           ("    ▄█     ", "  ▄████████", "  ▀████████", "    ▀█     "),
     "details":        (" ┌───────┐ ", " │ ▬▬▬▬  │ ", " │ ▬▬▬   │ ", " └───────┘ "),
 }
 FALLBACK = ("  ╭─────╮  ", "  │  ?  │  ", "  │     │  ", "  ╰─────╯  ")
@@ -56,6 +58,8 @@ HELP: dict[str, str] = {
     "restart": "Deck neu starten",
     "radio": "CC1101 / nRF24 am SPI erkennen",
     "details": "Attribut im Detail anzeigen",
+    "choose": "Geräte in diesem WLAN anzeigen",
+    "back": "eine Ebene zurück",
 }
 
 KEY_NAMES = {"escape": "Esc", "space": "Leer", "plus": "+", "minus": "-", "enter": "Enter"}
@@ -109,7 +113,7 @@ class MenuScreen(ModalScreen[str | None]):
         super().__init__()
         self.title_ = title
         # "Zurück" ans Ende, damit die erste Kachel eine echte Funktion ist
-        self.entries = sorted(entries, key=lambda e: e[1] == "app.pop_screen")
+        self.entries = sorted(entries, key=lambda e: e[1] in ("app.pop_screen", "back"))
         self.legend = legend
         self.keymap: dict[str, str] = {}
         for key, action, _ in self.entries:

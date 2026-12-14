@@ -9,7 +9,7 @@ DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
 # Fehler fremder Pakete (z. B. ein kaputtes DKMS-Modul) sollen die Installation nicht abbrechen
-sudo apt-get install -y git bluez python3-venv python3-dev foot xterm \
+sudo apt-get install -y git bluez python3-venv python3-dev iw foot xterm \
   || echo "Hinweis: apt meldete einen Fehler (siehe oben) – meist ein anderes Paket. Installation läuft weiter."
 
 # xterm trägt sich sonst als Standard-Terminal ein – LXTerminal wiederherstellen
@@ -50,6 +50,18 @@ if ! groups | grep -qw bluetooth; then
   sudo usermod -aG bluetooth "$USER"
 fi
 echo "Falls neue Gruppen (bluetooth/dialout/spi) dazugekommen sind: einmal ab- und wieder anmelden."
+
+# Kamera-Suche: Monitor-Modus-Helfer als root-eigene Kopie + sudo-Regel nur für dieses Programm
+sudo install -d -o root -g root -m 755 /usr/local/lib/uconsole-deck
+sudo install -o root -g root -m 755 "$DIR/scripts/deck-sniff" /usr/local/lib/uconsole-deck/deck-sniff
+RULE="$(mktemp)"
+echo "$USER ALL=(root) NOPASSWD: /usr/local/lib/uconsole-deck/deck-sniff" > "$RULE"
+if sudo visudo -cf "$RULE" >/dev/null; then
+  sudo install -o root -g root -m 440 "$RULE" /etc/sudoers.d/uconsole-deck
+else
+  echo "Warnung: sudo-Regel für die Kamera-Suche ungültig – übersprungen."
+fi
+rm -f "$RULE"
 
 # Starter für Menü und Desktop (mit eigenem Icon)
 mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons"

@@ -11,7 +11,10 @@ from textual.widgets import DataTable, Static
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
-from .ident import format_value, lookup_oui
+from rich.text import Text
+
+from ... import vendors
+from .ident import format_value
 from .service import ScanService
 
 
@@ -26,14 +29,26 @@ def security_symbol(t: Track) -> str:
     return " "
 
 
+CAM_STYLE = "bold #000000 on #FF4040"
+
+
+def cam_cell(t: Track) -> Text:
+    return Text("CAM", style=CAM_STYLE) if t.info.get("suspect") else Text("")
+
+
 def security_text(t: Track) -> str:
+    parts = []
     if t.info.get("paired"):
-        return "✓ mit diesem Gerät gekoppelt"
-    if t.info.get("addr_type") == "public":
-        return "◆ feste Adresse – dauerhaft identifizierbar"
-    if t.info.get("addr_type") == "random":
-        return "◇ Zufallsadresse – Privacy aktiv"
-    return ""
+        parts.append("✓ mit diesem Gerät gekoppelt")
+    elif t.info.get("addr_type") == "public":
+        parts.append("◆ feste Adresse – dauerhaft identifizierbar")
+    elif t.info.get("addr_type") == "random":
+        parts.append("◇ Zufallsadresse – Privacy aktiv")
+    if t.info.get("oui"):
+        parts.append(f"OUI: {t.info['oui']}")
+    if t.info.get("suspect"):
+        parts.append(f"[{CAM_STYLE}] CAM? [/] {t.info['suspect']}")
+    return "  ·  ".join(parts)
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -56,7 +71,8 @@ class ConfirmScreen(ModalScreen[bool]):
 
 
 class ScannerScreen(Screen):
-    LEGEND = "✓ gekoppelt   ◆ feste Adresse (identifizierbar)   ◇ Zufallsadresse"
+    LEGEND = ("✓ gekoppelt   ◆ feste Adresse (identifizierbar)   ◇ Zufallsadresse\n"
+              "CAM = Hersteller/Name typisch für (versteckte) Kameras")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
@@ -83,7 +99,7 @@ class ScannerScreen(Screen):
 
     async def on_mount(self) -> None:
         table = self.query_one(DataTable)
-        table.add_columns("Signal", "RSSI", "~Dist", " ", "Name", "Typ", "Hersteller", "Adresse", "Zul.")
+        table.add_columns("Signal", "RSSI", "~Dist", " ", "!", "Name", "Typ", "Hersteller", "Adresse", "Zul.")
         await self.service.start()
         self.set_interval(0.5, self.refresh_table)
         table.focus()
@@ -114,8 +130,9 @@ class ScannerScreen(Screen):
         for d in devices:
             table.add_row(
                 signal_bar(d.rssi), f"{d.rssi:.0f}", fmt_dist(d.distance_m()),
-                security_symbol(d), d.label, d.info.get("category") or "–",
-                d.vendor or "–", d.address, f"{d.age:.0f}s", key=d.address,
+                security_symbol(d), cam_cell(d), d.label, d.info.get("category") or "–",
+                d.vendor or vendors.short(d.info.get("oui", "")) or "–", d.address,
+                f"{d.age:.0f}s", key=d.address,
             )
         if selected and selected in self.service.devices:
             try:
@@ -142,19 +159,9 @@ class ScannerScreen(Screen):
     def _open_locator(self, address: str | None) -> None:
         if not address:
             return
-        screen = LocatorScreen(self.service.devices, address, "BLUETOOTH", details=security_text)
-        self.app.push_screen(screen)
-        track = self.service.devices.get(address)
-
-        async def oui() -> None:
-            if self.app.demo:
-                screen.extra = "OUI: (Demo – keine Online-Abfrage)"
-                return
-            screen.extra = "Hersteller wird ermittelt …"
-            text = await lookup_oui(address, track.info.get("addr_type") if track else None)
-            screen.extra = f"OUI: {text}"
-
-        self.run_worker(oui(), group="oui")
+        self.app.push_screen(
+            LocatorScreen(self.service.devices, address, "BLUETOOTH", details=security_text)
+        )
 
     def action_probe(self) -> None:
         address = self._selected_address()

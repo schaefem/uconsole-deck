@@ -1,9 +1,6 @@
-"""Identifikation von BLE-Geräten: Hersteller-IDs, GATT-Tabellen, Appearance, OUI."""
+"""Identifikation von BLE-Geräten: Hersteller-IDs, GATT-Tabellen, Appearance."""
 
 from __future__ import annotations
-
-import asyncio
-import urllib.request
 
 # Bluetooth SIG Company Identifiers (Auswahl, geprüft)
 VENDORS = {
@@ -113,32 +110,3 @@ def format_value(raw: bytes | None, full: bool = False) -> str:
         pass
     hexstr = raw.hex(" ")
     return hexstr if full or len(hexstr) <= 24 else hexstr[:23] + "…"
-
-
-# ── OUI-Abfrage (nur sinnvoll bei fester, "public" Adresse) ──
-
-_oui_cache: dict[str, str] = {}
-
-
-def _oui_blocking(mac: str) -> str:
-    prefix = mac.upper()[:8]
-    if prefix in _oui_cache:
-        return _oui_cache[prefix]
-    try:
-        req = urllib.request.Request(
-            "https://api.macvendors.com/" + mac, headers={"User-Agent": "uconsole-deck"}
-        )
-        with urllib.request.urlopen(req, timeout=6) as r:
-            vendor = r.read().decode("utf-8", "ignore").strip()
-        _oui_cache[prefix] = vendor or "?"
-    except Exception:
-        _oui_cache[prefix] = "?"
-    return _oui_cache[prefix]
-
-
-async def lookup_oui(mac: str, addr_type: str | None) -> str:
-    """Liefert Herstellertext oder einen Hinweis, blockiert die UI nicht."""
-    if addr_type == "random":
-        return "Zufallsadresse – Hersteller nicht ermittelbar"
-    vendor = await asyncio.get_running_loop().run_in_executor(None, _oui_blocking, mac)
-    return "per OUI nicht gefunden" if vendor == "?" else vendor

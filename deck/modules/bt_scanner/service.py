@@ -6,6 +6,7 @@ import asyncio
 import math
 import random
 
+from ... import vendors
 from ...tracking import DEFAULT_REF_RSSI_1M, PATH_LOSS_N, Track
 from .ident import VENDORS, category_from
 
@@ -49,6 +50,9 @@ class ScanService:
         dev.info["paired"] = bool(paired)
         if category:
             dev.info["category"] = category
+        if "oui" not in dev.info:
+            dev.info["oui"] = vendors.lookup(address)  # leer bei Zufallsadressen
+        dev.info["suspect"] = vendors.camera_reason(dev.info["oui"] or dev.vendor, dev.name)
         dev.update(rssi)
 
     def visible(self, max_age: float = 30.0, named_only: bool = False) -> list[Track]:
@@ -123,7 +127,7 @@ class DemoScanService(ScanService):
         ("Mi Smart Band 7", 0x038F, "public", "Uhr"), ("Forerunner 255", 0x0087, "public", "Sportuhr"),
         ("ESP32-Sensor", 0x02E5, "public", "Umweltsensor"), ("", 0x0006, "random", None),
         ("WH-1000XM4", 0x012D, "public", None), ("MX Master 3", 0x0006, "random", "Maus"),
-        ("Pixel 8", 0x00E0, "random", "Telefon"),
+        ("Pixel 8", 0x00E0, "random", "Telefon"), ("ESP32-CAM", 0x02E5, "public", None),
     ]
 
     async def start(self) -> None:

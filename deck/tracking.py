@@ -75,13 +75,12 @@ class StableOrder:
     def force(self) -> None:
         self._last = 0.0
 
-    def apply(self, tracks: list[Track]) -> list[Track]:
+    def apply(self, tracks: list[Track], key=None) -> list[Track]:
         now = time.monotonic()
         by_addr = {t.address: t for t in tracks}
+        key = key or (lambda t: t.rssi)
         if now - self._last > self.interval or not self.order:
-            self.order = [
-                t.address for t in sorted(tracks, key=lambda t: t.rssi, reverse=self.descending)
-            ]
+            self.order = [t.address for t in sorted(tracks, key=key, reverse=self.descending)]
             self._last = now
         else:
             self.order = [a for a in self.order if a in by_addr]

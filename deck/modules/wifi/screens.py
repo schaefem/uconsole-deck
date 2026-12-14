@@ -6,6 +6,7 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
 from ...locator import LocatorScreen, fmt_dist, signal_bar
+from ..bt_scanner.screens import CAM_STYLE, cam_cell
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
 from .service import WifiService
@@ -17,14 +18,21 @@ def security_text(t: Track) -> str:
     auth = t.info.get("auth")
     band = f"{t.info.get('band', '?')} · Kanal {t.info.get('channel', '?')}"
     if auth == "offen":
-        return f"[b red]○ OFFEN – UNVERSCHLÜSSELT[/]  ·  {band}"
-    if auth == "wep":
-        return f"[b yellow]◐ WEP – VERALTET/UNSICHER[/]  ·  {band}"
-    return f"● {t.info.get('security', 'WPA')}  ·  {band}"
+        text = f"[b red]○ OFFEN – UNVERSCHLÜSSELT[/]  ·  {band}"
+    elif auth == "wep":
+        text = f"[b yellow]◐ WEP – VERALTET/UNSICHER[/]  ·  {band}"
+    else:
+        text = f"● {t.info.get('security', 'WPA')}  ·  {band}"
+    if t.info.get("oui"):
+        text += f"  ·  {t.info['oui']}"
+    if t.info.get("suspect"):
+        text += f"  ·  [{CAM_STYLE}] CAM? [/] {t.info['suspect']}"
+    return text
 
 
 class WifiScreen(Screen):
-    LEGEND = "○ offen (unverschlüsselt)   ◐ WEP (unsicher)   ● WPA/WPA2/WPA3"
+    LEGEND = ("○ offen (unverschlüsselt)   ◐ WEP (unsicher)   ● WPA/WPA2/WPA3\n"
+              "CAM = Hersteller/Name typisch für (versteckte) Kameras")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
@@ -47,7 +55,8 @@ class WifiScreen(Screen):
 
     async def on_mount(self) -> None:
         table = self.query_one(DataTable)
-        table.add_columns("Signal", "dBm", "~Dist", " ", "SSID", "Band", "Kanal", "BSSID", "Sicherheit")
+        table.add_columns("Signal", "dBm", "~Dist", " ", "!", "SSID", "Band", "Kanal", "Hersteller",
+                          "BSSID", "Sicherheit")
         await self.service.start()
         self.set_interval(1.0, self.refresh_table)
         table.focus()
@@ -74,8 +83,8 @@ class WifiScreen(Screen):
         for t in nets:
             table.add_row(
                 signal_bar(t.rssi), f"{t.rssi:.0f}", fmt_dist(t.distance_m()),
-                SYMBOL.get(t.info.get("auth"), " "), t.label, t.info.get("band", "?"),
-                str(t.info.get("channel", "?")), t.address, t.info.get("security", ""),
+                SYMBOL.get(t.info.get("auth"), " "), cam_cell(t), t.label, t.info.get("band", "?"),
+                str(t.info.get("channel", "?")), t.vendor or "–", t.address, t.info.get("security", ""),
                 key=t.address,
             )
         if selected and selected in svc.devices:

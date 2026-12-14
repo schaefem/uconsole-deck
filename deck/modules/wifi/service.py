@@ -8,6 +8,7 @@ import random
 import re
 import shutil
 
+from ... import vendors
 from ...tracking import Track
 
 REF_RSSI_1M = -40  # Access Points senden deutlich stärker als BLE-Geräte
@@ -161,8 +162,11 @@ class WifiService:
             if t is None:
                 t = self.devices[n["bssid"]] = Track(n["bssid"], ref_rssi_1m=REF_RSSI_1M)
             t.name = n["ssid"] or "<versteckt>"
+            oui = vendors.lookup(n["bssid"])
+            t.vendor = vendors.short(oui)
             t.info.update(auth=n["auth"], security=n["security"], channel=n["channel"],
-                          freq=n["freq"], band=band_of(n["freq"], n["channel"]))
+                          freq=n["freq"], band=band_of(n["freq"], n["channel"]), oui=oui,
+                          suspect=vendors.camera_reason(oui, n["ssid"]))
             t.update(n["signal"], alpha=0.5)  # wenige Messungen → weniger träge glätten
 
     def visible(self, max_age: float = 60.0) -> list[Track]:
@@ -175,6 +179,7 @@ class DemoWifiService(WifiService):
         ("Vodafone-A1B2", "wpa", 1, 2412), ("Telekom_FON", "offen", 11, 2462),
         ("<versteckt>", "wpa", 36, 5180), ("Opa-WLAN", "wep", 3, 2422),
         ("DIRECT-HP-Drucker", "wpa", 6, 2437), ("o2-WLAN42", "wpa", 100, 5500),
+        ("ESP32-CAM_5AD0", "offen", 1, 2412),
     ]
 
     async def start(self) -> None:
@@ -182,7 +187,8 @@ class DemoWifiService(WifiService):
         self.backend = "demo"
         self.interval = 4.0
         self._sim = [
-            {"bssid": ":".join(f"{rnd.randrange(256):02x}" for _ in range(6)), "ssid": s,
+            {"bssid": ("a8:42:e3:" if "ESP32" in s else "3c:a6:2f:")
+                      + ":".join(f"{rnd.randrange(256):02x}" for _ in range(3)), "ssid": s,
              "auth": a, "channel": str(c), "freq": f, "dist": rnd.uniform(2, 40)}
             for s, a, c, f in self._NETS
         ]

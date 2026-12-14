@@ -50,6 +50,8 @@ class SystemScreen(Screen):
 
     def on_mount(self) -> None:
         self._busy = False
+        self._wlan = "…"
+        self.run_worker(self._scan_wlan(), group="wlan")
         self._update_info()
         self.set_interval(5, self._update_info)
         self.action_check()
@@ -62,8 +64,23 @@ class SystemScreen(Screen):
             f"Kernel:      {platform.release()} ({platform.machine()})\n"
             f"Python:      {sys.version.split()[0]}\n"
             f"Akku:        {f'{bat} %' if bat is not None else 'n/a'}\n"
-            f"Bluetooth:   {adapters}"
+            f"Bluetooth:   {adapters}\n"
+            f"WLAN:        {self._wlan}"
         )
+
+    async def _scan_wlan(self) -> None:
+        import asyncio
+
+        from ..monitor import adapters as wlan_adapters
+
+        phys = await asyncio.get_running_loop().run_in_executor(None, wlan_adapters)
+        if self.app.demo and not phys:
+            self._wlan = "phy0 (wlan0, brcmfmac) – kein Monitor  ·  phy1 (wlan1, mt7921u) – Monitor ✓ [Demo]"
+        else:
+            self._wlan = "  ·  ".join(
+                f"{p.label} – {'Monitor ✓' if p.monitor else 'kein Monitor'}" for p in phys
+            ) or "keiner gefunden"
+        self._update_info()
 
     def _show(self, text: str) -> None:
         self.query_one("#update", Static).update(text)

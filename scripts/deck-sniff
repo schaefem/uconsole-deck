@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""deck-sniff – Monitor-Modus-Helfer für die Kamera-Suche im uConsole Deck.
+
+Läuft als root (per sudo-Regel nur genau dieses Programm), richtet ein
+Monitor-Interface auf einem WLAN-Adapter ein und wertet ausschließlich die
+unverschlüsselten Kopfdaten der Funkpakete aus: Absender/Empfänger-MAC,
+Paketgröße und Signalstärke. Inhalte werden weder gelesen noch gespeichert.
+
+Ausgabe: jede Sekunde eine JSON-Zeile auf stdout.
+
+  deck-sniff --phy phy1 --channel 6 [--bssid aa:bb:cc:dd:ee:ff]
+"""
+
+import argparse
+import json
+import os
+import re
+import select
+import signal
+import socket
+import struct
+import subprocess
+import sys
+import time
+from collections import deque
+
+os.environ["PATH"] = "/usr/sbin:/usr/bin:/sbin:/bin"
+MON = "deckmon0"
+ETH_P_ALL = 0x0003
+
+
+def run(*cmd, check=True):
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
+    return r
+
+
+def emit(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def mac(b):
+    return ":".join(f"{x:02x}" for x in b)
+
+
+def parse_radiotap(pkt):
+    """→ (Länge, Signal-dBm oder None, Flags)"""
+    if len(pkt) < 8:
+        return None
+    _, _, rt_len = struct.unpack_from("<BBH", pkt, 0)
+    off, words = 4, []
+    while True:
+        if off + 4 > len(pkt):
+            return None
+        (p,) = struct.unpack_from("<I", pkt, off)
+        words.append(p)
+        off += 4
+        if not p & 0x80000000:
+            break
+    present, sig, flags = words[0], None, 0
+    # Bit: (Ausrichtung, Größe) – TSFT, Flags, Rate, Channel, FHSS, dBm-Antennensignal
+    layout = {0: (8, 8), 1: (1, 1), 2: (1, 1), 3: (2, 4), 4: (2, 2), 5: (1, 1)}
+    for bit in range(6):
+        if present & (1 << bit):
+            align, size = layout[bit]
+            off = (off + align - 1) // align * align
+            if off + size > rt_len:
+                break
+            if bit == 1:
+                flags = pkt[off]
+            elif bit == 5:
+                sig = struct.unpack_from("<b", pkt, off)[0]
+            off += size
+    return rt_len, sig, flags
+
+
+def parse_ssid(body):
+    i = 12  # Timestamp(8) + Intervall(2) + Capabilities(2)
+    while i + 2 <= len(body):
+        tag, ln = body[i], body[i + 1]
+        if tag == 0:
+            return body[i + 2:i + 2 + ln].decode("utf-8", "replace")
+        i += 2 + ln
+    return ""
+
+
+class Stats:
+    def __init__(self, bssid_filter):
+        self.bssid = bssid_filter
+        self.sta = {}
+        self.aps = {}
+
+    def station(self, addr):
+        s = self.sta.get(addr)
+        if s is None:
+            s = self.sta[addr] = {"mac": addr, "bssid": None, "up": 0, "down": 0, "frames": 0,
+                                  "rssi": None, "last": 0.0, "probing": False,
+                                  "hist": deque(maxlen=6)}
+        return s
+
+    def handle(self, frame, sig, now):
+        if len(frame) < 24:
+            return
+        fc, fl = frame[0], frame[1]
+        ftype, sub = (fc >> 2) & 3, fc >> 4
+        a1, a2, a3 = frame[4:10], frame[10:16], frame[16:22]
+        if ftype == 2:  # Datenrahmen
+            tods, fromds = fl & 1, fl & 2
+            if tods and not fromds:
+                bssid, sta, up = mac(a1), a2, True
+            elif fromds and not tods:
+                bssid, sta, up = mac(a2), a1, False
+            else:
+                return
+            if sta[0] & 1 or (self.bssid and bssid != self.bssid):
+                return  # Multicast/Broadcast oder anderes Netz
+            s = self.station(mac(sta))
+            s["bssid"], s["frames"], s["last"] = bssid, s["frames"] + 1, now
+            s["up" if up else "down"] += len(frame)
+            if up and sig is not None:
+                s["rssi"] = sig
+            elif not up and sig is not None and bssid in self.aps:
+                self.aps[bssid]["rssi"] = sig
+        elif ftype == 0 and sub in (5, 8):  # Probe Response / Beacon
+            bssid = mac(a3)
+            ap = self.aps.setdefault(bssid, {"bssid": bssid, "ssid": "", "rssi": None, "last": 0.0})
+            ap["ssid"] = parse_ssid(frame[24:]) or ap["ssid"]
+            ap["rssi"], ap["last"] = sig, now
+        elif ftype == 0 and sub == 4 and not self.bssid:  # Probe Request (sucht ein Netz)
+            if a2[0] & 1:
+                return
+            s = self.station(mac(a2))
+            s["probing"], s["last"], s["frames"] = True, now, s["frames"] + 1
+            if sig is not None:
+                s["rssi"] = sig
+
+    def snapshot(self, now, channel):
+        out = []
+        for s in self.sta.values():
+            if now - s["last"] > 120:
+                continue
+            s["hist"].append((now, s["up"], s["down"]))
+            t0, u0, d0 = s["hist"][0]
+            dt = max(1e-3, now - t0)
+            out.append({k: s[k] for k in ("mac", "bssid", "up", "down", "frames", "rssi", "probing")}
+                       | {"up_rate": (s["up"] - u0) / dt if len(s["hist"]) > 1 else 0.0,
+                          "down_rate": (s["down"] - d0) / dt if len(s["hist"]) > 1 else 0.0,
+                          "age": now - s["last"]})
+        aps = [a | {"age": now - a["last"]} for a in self.aps.values() if now - a["last"] < 120]
+        return {"channel": channel, "stations": out, "aps": aps}
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--phy", required=True)
+    ap.add_argument("--channel", required=True, type=int)
+    ap.add_argument("--bssid", default="")
+    args = ap.parse_args()
+    if not re.fullmatch(r"phy\d{1,3}", args.phy) or not 1 <= args.channel <= 196:
+        emit({"error": "ungültige Parameter"})
+        return 2
+    bssid = args.bssid.lower()
+    if bssid and not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", bssid):
+        emit({"error": "ungültige BSSID"})
+        return 2
+
+    # andere Interfaces dieses Adapters stören beim Kanalwechsel → kurz abschalten
+    downed = []
+    devs = run("iw", "dev").stdout
+    current = None
+    for line in devs.splitlines():
+        line = line.strip()
+        if line.startswith("phy#"):
+            current = "phy" + line[4:]
+        elif line.startswith("Interface ") and current == args.phy:
+            name = line.split()[1]
+            if name != MON:
+                downed.append(name)
+
+    def cleanup(*_):
+        run("iw", "dev", MON, "del", check=False)
+        for name in downed:
+            run("ip", "link", "set", name, "up", check=False)
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, cleanup)
+    signal.signal(signal.SIGINT, cleanup)
+    signal.signal(signal.SIGHUP, cleanup)
+
+    try:
+        run("iw", "dev", MON, "del", check=False)
+        for name in downed:
+            run("ip", "link", "set", name, "down", check=False)
+        run("iw", "phy", args.phy, "interface", "add", MON, "type", "monitor")
+        run("ip", "link", "set", MON, "up")
+        width = ["80MHz"] if args.channel > 14 else []
+        if width and run("iw", "dev", MON, "set", "channel", str(args.channel), *width,
+                         check=False).returncode:
+            width = []
+        if not width:
+            run("iw", "dev", MON, "set", "channel", str(args.channel))
+        sock = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        sock.bind((MON, 0))
+    except Exception as exc:
+        emit({"error": str(exc)})
+        cleanup()
+
+    stats, next_emit = Stats(bssid), time.monotonic() + 1
+    try:
+        while True:
+            ready, _, _ = select.select([sock], [], [], 0.3)
+            now = time.monotonic()
+            if ready:
+                pkt = sock.recv(4096)
+                rt = parse_radiotap(pkt)
+                if rt:
+                    rt_len, sig, flags = rt
+                    frame = pkt[rt_len:-4] if flags & 0x10 else pkt[rt_len:]
+                    stats.handle(frame, sig, now)
+            if now >= next_emit:
+                emit(stats.snapshot(now, args.channel))
+                next_emit = now + 1
+    except (BrokenPipeError, KeyboardInterrupt):
+        pass
+    finally:
+        cleanup()
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
