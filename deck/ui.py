@@ -1,0 +1,171 @@
+"""Gemeinsame UI-Bausteine: Titelleiste und das Menü-Popup (Taste m)."""
+
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.containers import Grid, Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Static
+
+# ASCII-Icons: je 3 Zeilen × 5 Zeichen, reines ASCII (rendert in jedem Terminal-Font)
+ICONS: dict[str, tuple[str, str, str]] = {
+    "app.pop_screen": ("  /  ", " <---", "  \\  "),
+    "app.quit":       ("\\   /", "  X  ", "/   \\"),
+    "locate":         ("\\ | /", "-(o)-", "/ | \\"),
+    "probe":          (" ,-. ", " | | ", "[=#=]"),
+    "toggle_pause":   (" | | ", " | | ", " | | "),
+    "hide":           ("   / ", "<(o)>", " /   "),
+    "unhide":         ("     ", "<(o)>", "     "),
+    "toggle_sort":    (" ^ | ", " | | ", " | v "),
+    "toggle_named":   (" ___ ", "|Abc|", " ''' "),
+    "clear":          (" ___ ", "|\\|/|", "|_|_|"),
+    "reset_peak":     ("  ^  ", " / \\ ", "/   \\"),
+    "faster":         ("  |  ", "--+--", "  |  "),
+    "slower":         ("     ", "-----", "     "),
+    "rescan":         (" .-> ", "|   |", " <-' "),
+    "reload":         (" .-> ", "|   |", " <-' "),
+    "update":         ("  |  ", " \\|/ ", " === "),
+    "check":          (" .-. ", "   / ", "  o  "),
+    "restart":        (" .-. ", "|   <", " '-' "),
+    "radio":          (" ||| ", "[###]", " ||| "),
+    "details":        (" ___ ", "|===|", "|___|"),
+}
+FALLBACK = (" .-. ", " |?| ", " '-' ")
+
+# Längere Erklärung je Aktion (optional)
+HELP: dict[str, str] = {
+    "app.pop_screen": "eine Ebene zurück",
+    "app.quit": "uConsole Deck beenden",
+    "locate": "gewähltes Ziel per Signalstärke suchen",
+    "probe": "Dienste/Attribute lesen, Pairing prüfen",
+    "toggle_pause": "Scan anhalten / fortsetzen",
+    "hide": "alle Geräte mit diesem Namen ausblenden",
+    "unhide": "ausgeblendete Namen wieder zeigen",
+    "toggle_sort": "stärkste oben / schwächste oben",
+    "toggle_named": "nur Geräte mit Namen zeigen",
+    "clear": "Liste leeren",
+    "reset_peak": "Bestwert zurücksetzen",
+    "faster": "WLAN-Scan häufiger",
+    "slower": "WLAN-Scan seltener",
+    "rescan": "sofort neu scannen",
+    "reload": "Hardware neu prüfen",
+    "update": "neuen Stand holen und installieren",
+    "check": "auf GitHub nach Updates schauen",
+    "restart": "Deck neu starten",
+    "radio": "CC1101 / nRF24 am SPI erkennen",
+    "details": "Attribut im Detail anzeigen",
+}
+
+KEY_NAMES = {"escape": "Esc", "space": "Leer", "plus": "+", "minus": "-", "enter": "Enter"}
+
+
+def key_label(key: str) -> str:
+    first = key.split(",")[0]
+    return KEY_NAMES.get(first, first.upper() if len(first) > 1 else first)
+
+
+class TitleBar(Horizontal):
+    """Orange Titelzeile mit dezentem Hinweis auf das Menü."""
+
+    def __init__(self, title: str) -> None:
+        super().__init__(classes="titlebar")
+        self._title = title
+
+    def compose(self) -> ComposeResult:
+        yield Static(self._title, classes="titletext")
+        yield Static("m Menü ", classes="menuhint")
+
+
+def menu_entries(screen) -> list[tuple[str, str, str]]:
+    """(Taste, Aktion, Beschriftung) aus den BINDINGS des Screens."""
+    out = []
+    for b in getattr(type(screen), "BINDINGS", []):
+        if isinstance(b, Binding) and b.action not in ("menu",):
+            out.append((b.key, b.action, b.description or b.action))
+    return out
+
+
+class Tile(Static, can_focus=True):
+    """Eine Kachel im Menü: Icon, Beschriftung, Taste im Rahmen."""
+
+    def __init__(self, key: str, action: str, label: str) -> None:
+        icon = ICONS.get(action, FALLBACK)
+        super().__init__("\n".join(icon) + f"\n{label}", classes="tile", markup=False)
+        self.key = key
+        self.action = action
+        self.label = label
+        self.border_title = key_label(key)
+
+
+class MenuScreen(ModalScreen[str | None]):
+    """Kachel-Popup mit allen Funktionen des aktuellen Bildschirms."""
+
+    BINDINGS = [Binding("escape,m", "close", "Schließen")]
+
+    def __init__(self, title: str, entries: list[tuple[str, str, str]], legend: str = "") -> None:
+        super().__init__()
+        self.title_ = title
+        # "Zurück" ans Ende, damit die erste Kachel eine echte Funktion ist
+        self.entries = sorted(entries, key=lambda e: e[1] == "app.pop_screen")
+        self.legend = legend
+        self.keymap: dict[str, str] = {}
+        for key, action, _ in self.entries:
+            for k in key.split(","):
+                self.keymap[k] = action
+        self.cols = 1
+
+    def compose(self) -> ComposeResult:
+        width = self.app.size.width
+        self.cols = max(1, min(4, len(self.entries), (width - 6) // 22))
+        with Vertical(classes="menu") as box:
+            box.styles.width = max(self.cols * 22 + 4, 52)
+            yield Static(f"MENÜ · {self.title_}", classes="title")
+            grid = Grid(id="tiles")
+            grid.styles.grid_size_columns = self.cols
+            with grid:
+                for key, action, label in self.entries:
+                    yield Tile(key, action, label)
+            yield Static("", id="tilehelp", classes="status")
+            if self.legend:
+                yield Static(self.legend, classes="legend")
+            yield Static("Pfeile wählen · Enter ausführen · Taste direkt · Esc/m schließen",
+                         classes="status")
+
+    def on_mount(self) -> None:
+        tiles = list(self.query(Tile))
+        if tiles:
+            tiles[0].focus()
+
+    def on_descendant_focus(self, event) -> None:
+        if isinstance(event.widget, Tile):
+            self.query_one("#tilehelp", Static).update(HELP.get(event.widget.action, ""))
+
+    def _move(self, delta: int) -> None:
+        tiles = list(self.query(Tile))
+        if not tiles:
+            return
+        cur = tiles.index(self.focused) if self.focused in tiles else 0
+        nxt = cur + delta
+        if 0 <= nxt < len(tiles):
+            tiles[nxt].focus()
+
+    def on_key(self, event) -> None:
+        moves = {"left": -1, "right": 1, "up": -self.cols, "down": self.cols}
+        if event.key in moves:
+            event.stop()
+            self._move(moves[event.key])
+        elif event.key == "enter":
+            event.stop()
+            if isinstance(self.focused, Tile):
+                self.dismiss(self.focused.action)
+        elif event.key in self.keymap and event.key != "escape":
+            event.stop()
+            self.dismiss(self.keymap[event.key])
+
+    def on_click(self, event) -> None:
+        if isinstance(event.widget, Tile):
+            self.dismiss(event.widget.action)
+
+    def action_close(self) -> None:
+        self.dismiss(None)

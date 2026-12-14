@@ -8,10 +8,11 @@ import sys
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
-from textual.widgets import Footer, Static
+from textual.widgets import Static
 
 from .. import __version__, updater
 from ..hw import battery_percent, bt_adapters
+from ..ui import TitleBar
 from .base import DeckModule
 
 
@@ -40,13 +41,12 @@ class SystemScreen(Screen):
     ]
 
     def compose(self) -> ComposeResult:
-        yield Static("SYSTEM", classes="title")
+        yield TitleBar("SYSTEM")
         yield Static(id="sysinfo", classes="panel")
         yield Static("UPDATE", classes="title")
         yield Static("…", id="update", classes="panel")
         yield Static("FUNKCHIP (ALL-IN-ONE-BOARD)", classes="title")
-        yield Static("f = CC1101 / nRF24 an SPI erkennen", id="radio", classes="panel")
-        yield Footer()
+        yield Static("Menü → Funkchip prüfen (CC1101 / nRF24 am SPI)", id="radio", classes="panel")
 
     def on_mount(self) -> None:
         self._busy = False
@@ -77,7 +77,7 @@ class SystemScreen(Screen):
         self._show("Prüfe auf Updates …")
         st = await updater.check()
         head = f"Deck {__version__}  ·  {st.branch}  ·  {st.commit}\n" if st.commit else ""
-        hint = "\n[b]u[/b] = jetzt installieren" if st.ok and st.behind else ""
+        hint = "\nMenü → Update installieren (u)" if st.ok and st.behind else ""
         self._show(f"{head}{st.message}{hint}")
         self.app.update_available = st.ok and st.behind > 0
         self._busy = False
@@ -92,7 +92,7 @@ class SystemScreen(Screen):
         ok, msg = await updater.update()
         if ok and msg != "Bereits aktuell":
             self.app.update_available = False
-            self._show(f"[b green]Aktualisiert:[/]\n{msg}\n\n[b]r[/b] = Deck neu starten")
+            self._show(f"[b green]Aktualisiert:[/]\n{msg}\n\nMenü → Neustart (r)")
         elif ok:
             self._show(msg)
         else:

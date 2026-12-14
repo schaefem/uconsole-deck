@@ -8,7 +8,9 @@ from typing import Callable
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
-from textual.widgets import Digits, Footer, Sparkline, Static
+from textual.widgets import Digits, Sparkline, Static
+
+from .ui import TitleBar
 
 from .tracking import Track
 
@@ -34,11 +36,10 @@ def proximity(rssi: float) -> str:
 
 
 class LocatorScreen(Screen):
-    """Zeigt ein Ziel mit großem RSSI-Wert, Trend, Verlauf, Bestwert und Sonar-Ping."""
+    """Zeigt ein Ziel mit großem RSSI-Wert, Trend, Verlauf und Bestwert."""
 
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
-        Binding("m", "toggle_sound", "Ton"),
         Binding("r", "reset_peak", "Bestwert neu"),
     ]
 
@@ -59,11 +60,10 @@ class LocatorScreen(Screen):
         self.trend_window = trend_window
         self.details = details
         self.extra = ""  # z. B. Ergebnis der OUI-Abfrage, von außen setzbar
-        self._last_ping = 0.0
         self._peak: tuple[float, float] | None = None
 
     def compose(self) -> ComposeResult:
-        yield Static(f"ORTUNG · {self.kind}", classes="title")
+        yield TitleBar(f"ORTUNG · {self.kind}")
         yield Static(id="target", classes="status")
         yield Static(id="details", classes="status")
         yield Digits("---", id="big")
@@ -71,10 +71,8 @@ class LocatorScreen(Screen):
         yield Static(id="trend")
         yield Sparkline([], id="spark", summary_function=max)
         yield Static(id="peak", classes="status")
-        yield Footer()
 
     def on_mount(self) -> None:
-        self.app.sound.play("lock")
         self.set_interval(0.25, self.tick)
         self.tick()
 
@@ -117,19 +115,7 @@ class LocatorScreen(Screen):
         if self._peak:
             self.query_one("#peak", Static).update(
                 f"Bestwert: {self._peak[0]:.0f} dBm (vor {now - self._peak[1]:.0f} s)"
-                f"  ·  Ton {self.app.sound.status}"
             )
-
-        if not lost:
-            # Sonar: je stärker, desto schneller (2,2 s … 0,35 s)
-            frac = max(0.0, min(1.0, (t.rssi + 95) / 65))
-            if now - self._last_ping >= 2.2 - frac * 1.85:
-                self._last_ping = now
-                self.app.sound.play("ping")
-
-    def action_toggle_sound(self) -> None:
-        self.app.sound.enabled = not self.app.sound.enabled
-        self.tick()
 
     def action_reset_peak(self) -> None:
         self._peak = None

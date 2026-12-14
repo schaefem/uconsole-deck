@@ -5,7 +5,9 @@ import time
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Static
+from textual.widgets import DataTable, Static
+
+from ...ui import TitleBar
 
 from .service import BANDS, SubGhzService
 
@@ -20,15 +22,13 @@ class SubGhzScreen(Screen):
     def __init__(self, service: SubGhzService) -> None:
         super().__init__()
         self.service = service
-        self._known = 0
 
     def compose(self) -> ComposeResult:
-        yield Static("SUB-GHZ · FLIPPER ZERO", classes="title")
+        yield TitleBar("SUB-GHZ · FLIPPER ZERO")
         yield Static(id="state", classes="status")
         yield Static(id="bands", classes="status")
         yield DataTable(id="signals", cursor_type="row")
         yield Static(id="hint", classes="status")
-        yield Footer()
 
     async def on_mount(self) -> None:
         self.query_one(DataTable).add_columns("Nr", "Protokoll", "Key", "Band", "Anzahl", "Zuletzt")
@@ -54,9 +54,6 @@ class SubGhzScreen(Screen):
         )
 
         signals = svc.snapshot()
-        if len(signals) > self._known:
-            self.app.sound.play("ping")
-        self._known = len(signals)
 
         table = self.query_one(DataTable)
         table.clear()
@@ -70,4 +67,3 @@ class SubGhzScreen(Screen):
 
     def action_clear(self) -> None:
         self.service.clear()
-        self._known = 0

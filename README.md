@@ -4,7 +4,7 @@ Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole.
 
 | Modul | Funktion |
 |-------|----------|
-| **BT**  Bluetooth-Scanner | BLE-Geräte mit Typ, Hersteller, Adress-Art (◆ fest / ◇ zufällig / ✓ gekoppelt); Ortung mit Sonar-Ton; OUI-Abfrage; Sicherheits-Test (GATT-Attribute, Pairing) |
+| **BT**  Bluetooth-Scanner | BLE-Geräte mit Typ, Hersteller, Adress-Art (◆ fest / ◇ zufällig / ✓ gekoppelt); Ortung; OUI-Abfrage; Sicherheits-Test (GATT-Attribute, Pairing) |
 | **WLN** WLAN-Scanner | Netze mit Band, Kanal, Verschlüsselung (○ offen / ◐ WEP / ● WPA); Access Points orten |
 | **SUB** Sub-GHz | Flipper Zero per USB: Band-Hopping 315/433/868/915 MHz, empfangene Signale sammeln (nur Empfang) |
 | **SYS** System | Akku, Adapter, Funkchip-Check (CC1101/nRF24 am All-In-One-Board), Update |
@@ -36,6 +36,8 @@ die Gruppe `bluetooth` (`sudo usermod -aG bluetooth $USER`, danach neu anmelden)
 
 ## Bedienung
 
+Überall gilt: **m** öffnet das Menü mit allen Funktionen des aktuellen Bildschirms (mit Icons). Dort mit ↑↓ wählen und Enter ausführen, oder direkt die Taste drücken.
+
 | Ansicht   | Tasten |
 |-----------|--------|
 | Startmenü | ↑/↓ wählen, Enter öffnen, F5 Hardware neu prüfen, q beenden |
@@ -43,7 +45,7 @@ die Gruppe `bluetooth` (`sudo usermod -aG bluetooth $USER`, danach neu anmelden)
 | BT-Scanner | Enter/o orten, t Sicherheits-Test, Leertaste Pause, h/H Namen aus-/einblenden, s Sortierung, n nur benannte, c leeren |
 | WLAN      | Enter/o orten, +/− Scan-Intervall, Leertaste Pause, s Sortierung, u sofort scannen |
 | Sub-GHz   | Leertaste Pause, c leeren |
-| Ortung    | m Ton an/aus, r Bestwert zurücksetzen, Esc zurück |
+| Ortung    | r Bestwert zurücksetzen, Esc zurück |
 
 ## Eigenes Modul hinzufügen
 
@@ -67,6 +69,5 @@ melden sich über den Entry Point `uconsole_deck.modules` an.
 ## Hinweise
 
 - **WLAN** nutzt `nmcli` (ohne Root). Fehlt NetworkManager, wird `iw` verwendet – das braucht Root.
-- **Ton** wird synthetisiert und über `aplay` (Paket `alsa-utils`) ausgegeben; ohne `aplay` piept nur die Terminal-Glocke.
 - **Sicherheits-Test** verbindet sich aktiv mit dem Gerät und versucht ein Pairing (danach wieder entfernt) – nur mit eigenen Geräten verwenden.
 - **Funkchip-Check** auch im Terminal: `deck --detect-radio`

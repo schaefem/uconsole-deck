@@ -6,10 +6,11 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import Vertical
 from textual.screen import ModalScreen, Screen
-from textual.widgets import DataTable, Footer, Static
+from textual.widgets import DataTable, Static
 
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...tracking import StableOrder, Track
+from ...ui import TitleBar
 from .ident import format_value, lookup_oui
 from .service import ScanService
 
@@ -55,16 +56,17 @@ class ConfirmScreen(ModalScreen[bool]):
 
 
 class ScannerScreen(Screen):
+    LEGEND = "✓ gekoppelt   ◆ feste Adresse (identifizierbar)   ◇ Zufallsadresse"
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
         Binding("t", "probe", "Sicherheits-Test"),
         Binding("space", "toggle_pause", "Pause"),
         Binding("h", "hide", "Name ausblenden"),
-        Binding("H", "unhide", "Alle einblenden", show=False),
-        Binding("s", "toggle_sort", "Sortierung", show=False),
-        Binding("n", "toggle_named", "Nur benannte", show=False),
-        Binding("c", "clear", "Leeren", show=False),
+        Binding("H", "unhide", "Alle einblenden"),
+        Binding("s", "toggle_sort", "Sortierung"),
+        Binding("n", "toggle_named", "Nur benannte"),
+        Binding("c", "clear", "Leeren"),
     ]
 
     def __init__(self, service: ScanService) -> None:
@@ -75,15 +77,9 @@ class ScannerScreen(Screen):
         self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
-        yield Static("BLUETOOTH-SCANNER", classes="title")
+        yield TitleBar("BLUETOOTH-SCANNER")
         yield Static("Starte Scan …", id="scaninfo", classes="status")
         yield DataTable(id="devices", cursor_type="row")
-        yield Static(
-            "✓ gekoppelt ◆ feste Adr. ◇ Zufallsadr. · Enter orten · t Test · "
-            "h/H aus-/einblenden · s Sort. · n benannte",
-            classes="status",
-        )
-        yield Footer()
 
     async def on_mount(self) -> None:
         table = self.query_one(DataTable)
@@ -151,6 +147,9 @@ class ScannerScreen(Screen):
         track = self.service.devices.get(address)
 
         async def oui() -> None:
+            if self.app.demo:
+                screen.extra = "OUI: (Demo – keine Online-Abfrage)"
+                return
             screen.extra = "Hersteller wird ermittelt …"
             text = await lookup_oui(address, track.info.get("addr_type") if track else None)
             screen.extra = f"OUI: {text}"
@@ -190,7 +189,7 @@ class ScannerScreen(Screen):
         track = self.service.devices.get(address) if address else None
         if track and track.name:
             self.hidden.add(track.name)
-            self.notify(f"„{track.name}“ ausgeblendet (H = alle wieder einblenden)")
+            self.notify(f"„{track.name}“ ausgeblendet (Menü → Alle einblenden)")
             self.refresh_table()
 
     def action_unhide(self) -> None:
@@ -212,7 +211,10 @@ class ScannerScreen(Screen):
 
 
 class ProbeScreen(Screen):
-    BINDINGS = [Binding("escape", "app.pop_screen", "Zurück")]
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Zurück"),
+        Binding("d", "details", "Attribut-Details"),
+    ]
 
     def __init__(self, service: ScanService, address: str, name: str) -> None:
         super().__init__()
@@ -222,12 +224,10 @@ class ProbeScreen(Screen):
         self.result: dict | None = None
 
     def compose(self) -> ComposeResult:
-        yield Static("SICHERHEITS-TEST", classes="title")
+        yield TitleBar("SICHERHEITS-TEST")
         yield Static(f"{self.name_}  {self.address}", classes="status")
         yield Static("» Verbinde …", id="summary", classes="panel")
         yield DataTable(id="attrs", cursor_type="row")
-        yield Static("Enter = Attribut im Detail", classes="status")
-        yield Footer()
 
     def on_mount(self) -> None:
         self.query_one(DataTable).display = False
@@ -245,7 +245,6 @@ class ProbeScreen(Screen):
                 f"[b]Verbindung nicht möglich:[/b] {res['error'] or 'keine Verbindung'}\n"
                 "(außer Reichweite, schläft oder lehnt ab)"
             )
-            self.app.sound.play("alert")
             return
 
         if res["readable_without_auth"]:
@@ -261,7 +260,6 @@ class ProbeScreen(Screen):
             f"({res['custom_services']} herstellerspez.)  ·  {len(res['attributes'])} Attribute"
             + (f"\n{ident}" if ident else "")
         )
-        self.app.sound.play("alert" if res["readable_without_auth"] else "lock")
 
         table = self.query_one(DataTable)
         table.add_columns("Nr", "Dienst", "Merkmal", "Zugriff", "Wert / Status")
@@ -278,9 +276,17 @@ class ProbeScreen(Screen):
         table.focus()
 
     def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self._show(event.row_key.value)
+
+    def action_details(self) -> None:
+        table = self.query_one(DataTable)
+        if table.row_count:
+            self._show(table.coordinate_to_cell_key(table.cursor_coordinate)[0].value)
+
+    def _show(self, key: str) -> None:
         if not self.result:
             return
-        n = int(event.row_key.value)
+        n = int(key)
         attr = next((a for a in self.result["attributes"] if a["n"] == n), None)
         if attr:
             self.app.push_screen(AttributeScreen(attr))

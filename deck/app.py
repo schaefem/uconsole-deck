@@ -6,13 +6,13 @@ from datetime import datetime
 
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.screen import Screen
-from textual.widgets import Footer, Label, ListItem, ListView, Static
+from textual.screen import ModalScreen, Screen
+from textual.widgets import Label, ListItem, ListView, Static
 
 from . import __version__
 from .hw import battery_percent
 from .modules import DeckModule, discover
-from .sound import Sound
+from .ui import MenuScreen, TitleBar, menu_entries
 
 ORANGE = "#FF8C1A"
 
@@ -43,7 +43,18 @@ DataTable > .datatable--cursor {{ background: {ORANGE}; color: #000000; }}
 #spark > .sparkline--max-color {{ color: {ORANGE}; }}
 #spark > .sparkline--min-color {{ color: #5A3508; }}
 
-Footer {{ background: #1A0E00; }}
+.titlebar {{ height: 1; background: {ORANGE}; }}
+.titletext {{ width: 1fr; content-align: center middle; color: #000000; text-style: bold; }}
+.menuhint {{ width: auto; color: #3A2000; }}
+
+.menu {{ height: auto; max-height: 95%; border: thick {ORANGE}; background: #0A0500; }}
+#tiles {{ height: auto; grid-gutter: 0 1; padding: 1 1 0 1; grid-rows: 6; }}
+.tile {{
+    height: 6; width: 21; content-align: center middle; text-align: center;
+    border: round #5A3508; border-title-color: {ORANGE}; border-title-style: bold;
+    color: {ORANGE}; background: #0A0500;
+}}
+.tile:focus {{ background: {ORANGE}; color: #000000; border: round {ORANGE}; border-title-color: #000000; }}
 
 ModalScreen {{ align: center middle; background: #000000 70%; }}
 .dialog {{
@@ -68,13 +79,12 @@ class ModuleItem(ListItem):
 
 
 class LauncherScreen(Screen):
-    BINDINGS = [Binding("q", "app.quit", "Beenden"), Binding("f5", "reload", "Neu prüfen")]
+    BINDINGS = [Binding("q", "app.quit", "Beenden"), Binding("f5", "reload", "Hardware neu prüfen")]
 
     def compose(self) -> ComposeResult:
-        yield Static(f"uCONSOLE DECK  v{__version__}", classes="title")
+        yield TitleBar(f"uCONSOLE DECK  v{__version__}")
         yield Static(id="statusbar", classes="status")
         yield ListView(id="menu")
-        yield Footer()
 
     async def on_mount(self) -> None:
         await self.action_reload()
@@ -129,6 +139,7 @@ class LauncherScreen(Screen):
 class DeckApp(App):
     CSS = CSS
     TITLE = "uConsole Deck"
+    BINDINGS = [Binding("m", "menu", "Menü", show=False)]
 
     def __init__(self, demo: bool = False) -> None:
         super().__init__()
@@ -136,7 +147,24 @@ class DeckApp(App):
         self.modules = discover()
         self.restart_requested = False
         self.update_available = False
-        self.sound = Sound(self)
 
     def get_default_screen(self) -> Screen:
         return LauncherScreen()
+
+    def action_menu(self) -> None:
+        screen = self.screen
+        if isinstance(screen, ModalScreen):
+            return
+        entries = menu_entries(screen)
+        if not entries:
+            return
+        try:
+            title = screen.query_one(TitleBar)._title
+        except Exception:
+            title = ""
+
+        def run(action: str | None) -> None:
+            if action:
+                self.run_worker(self.run_action(action, screen), group="menu")
+
+        self.push_screen(MenuScreen(title, entries, getattr(screen, "LEGEND", "")), run)

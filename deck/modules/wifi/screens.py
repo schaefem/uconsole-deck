@@ -3,10 +3,11 @@ from __future__ import annotations
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
-from textual.widgets import DataTable, Footer, Static
+from textual.widgets import DataTable, Static
 
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...tracking import StableOrder, Track
+from ...ui import TitleBar
 from .service import WifiService
 
 SYMBOL = {"offen": "○", "wep": "◐", "wpa": "●"}
@@ -23,14 +24,15 @@ def security_text(t: Track) -> str:
 
 
 class WifiScreen(Screen):
+    LEGEND = "○ offen (unverschlüsselt)   ◐ WEP (unsicher)   ● WPA/WPA2/WPA3"
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
         Binding("space", "toggle_pause", "Pause"),
         Binding("plus", "faster", "Scan +"),
         Binding("minus", "slower", "Scan −"),
-        Binding("s", "toggle_sort", "Sortierung", show=False),
-        Binding("u", "rescan", "Jetzt scannen", show=False),
+        Binding("s", "toggle_sort", "Sortierung"),
+        Binding("u", "rescan", "Jetzt scannen"),
     ]
 
     def __init__(self, service: WifiService) -> None:
@@ -39,12 +41,9 @@ class WifiScreen(Screen):
         self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
-        yield Static("WLAN-SCANNER", classes="title")
+        yield TitleBar("WLAN-SCANNER")
         yield Static("Starte Scan …", id="scaninfo", classes="status")
         yield DataTable(id="nets", cursor_type="row")
-        yield Static("○ offen  ◐ WEP  ● WPA  ·  Enter/o orten · +/− Scan-Intervall · "
-                     "Leertaste Pause · s Sortierung · u sofort scannen", classes="status")
-        yield Footer()
 
     async def on_mount(self) -> None:
         table = self.query_one(DataTable)

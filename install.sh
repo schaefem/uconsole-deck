@@ -8,7 +8,7 @@ REPO_URL="${1:?Bitte Repo-URL angeben}"
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
-sudo apt-get install -y git bluez python3-venv python3-dev alsa-utils
+sudo apt-get install -y git bluez python3-venv python3-dev
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
