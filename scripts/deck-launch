@@ -2,11 +2,11 @@
 # Startet uConsole Deck im Vollbild – passend zum Grafiksystem.
 #
 # Schriftgröße einstellen (ohne Code zu ändern):
-#   echo "SIZE=8" > ~/.config/uconsole-deck/launch.conf
-# oder einmalig:  DECK_FONT_SIZE=8 deck-launch
+#   echo "SIZE=11" > ~/.config/uconsole-deck/launch.conf
+# oder einmalig:  DECK_FONT_SIZE=11 deck-launch
 DECK="$HOME/.venvs/deck/bin/deck"
 TITLE="uConsole Deck"
-SIZE=8
+SIZE=11
 CONF="$HOME/.config/uconsole-deck/launch.conf"
 [ -f "$CONF" ] && . "$CONF"
 SIZE="${DECK_FONT_SIZE:-$SIZE}"

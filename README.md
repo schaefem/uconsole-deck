@@ -25,7 +25,7 @@ und dann `bash ~/uconsole-deck/install.sh <url>` aufrufen.
 
 ## Vollbild
 
-Der Desktop-Starter ruft `deck-launch` auf: unter Wayland mit `foot --fullscreen`, unter X11 mit `xterm -fullscreen`. Schriftgröße dauerhaft: `mkdir -p ~/.config/uconsole-deck && echo SIZE=8 > ~/.config/uconsole-deck/launch.conf` (Standard 8).
+Der Desktop-Starter ruft `deck-launch` auf: unter Wayland mit `foot --fullscreen`, unter X11 mit `xterm -fullscreen`. Schriftgröße dauerhaft: `mkdir -p ~/.config/uconsole-deck && echo SIZE=11 > ~/.config/uconsole-deck/launch.conf` (Standard 11).
 
 ## Updates
 
