@@ -6,12 +6,22 @@ Erstes Modul: **Bluetooth-Scanner** mit Ortung per Signalstärke (heiß/kalt).
 ## Installation (auf der uConsole)
 
 ```bash
-sudo apt install bluez python3-venv
-python3 -m venv ~/.venvs/deck
-~/.venvs/deck/bin/pip install -e ./uconsole-deck
-~/.venvs/deck/bin/deck          # echte Hardware
-~/.venvs/deck/bin/deck --demo   # simulierte Geräte, ohne Bluetooth
+curl -fsSLO https://raw.githubusercontent.com/<user>/uconsole-deck/main/install.sh
+bash install.sh https://github.com/<user>/uconsole-deck.git
+deck            # echte Hardware
+deck --demo     # simulierte Geräte, ohne Bluetooth
 ```
+
+Bei einem privaten Repo stattdessen erst `git clone` (mit Token oder SSH-Key) ausführen
+und dann `bash ~/uconsole-deck/install.sh <url>` aufrufen.
+
+## Updates
+
+- **Im Deck:** System → Statuszeile zeigt „UPDATE VERFÜGBAR“ → `u` installieren → `r` neu starten
+- **Im Terminal:** `deck --update`
+
+Das Update macht `git pull --ff-only` und führt `pip install -e` nur dann aus, wenn sich
+`pyproject.toml` geändert hat (neue Abhängigkeiten).
 
 Der Benutzer muss BLE scannen dürfen. Unter Raspberry Pi OS reicht in der Regel
 die Gruppe `bluetooth` (`sudo usermod -aG bluetooth $USER`, danach neu anmelden).
@@ -21,6 +31,7 @@ die Gruppe `bluetooth` (`sudo usermod -aG bluetooth $USER`, danach neu anmelden)
 | Ansicht   | Tasten |
 |-----------|--------|
 | Startmenü | ↑/↓ wählen, Enter öffnen, F5 Hardware neu prüfen, q beenden |
+| System    | p auf Updates prüfen, u Update installieren, r Deck neu starten, Esc zurück |
 | Scanner   | Enter/o orten, n nur benannte, Leertaste einfrieren, c leeren, Esc zurück |
 | Ortung    | b Piepser (Geigerzähler), r Bestwert zurücksetzen, Esc zurück |
 
