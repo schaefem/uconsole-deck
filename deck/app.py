@@ -18,6 +18,9 @@ ORANGE = "#FF8C1A"
 
 CSS = f"""
 Screen {{ background: #000000; color: {ORANGE}; }}
+* {{ scrollbar-color: {ORANGE}; scrollbar-color-hover: {ORANGE}; scrollbar-color-active: #FFB060;
+     scrollbar-background: #1A0E00; scrollbar-background-hover: #1A0E00; scrollbar-background-active: #1A0E00;
+     scrollbar-corner-color: #000000; scrollbar-size: 1 1; }}
 .title {{
     height: 1; width: 100%; content-align: center middle;
     background: {ORANGE}; color: #000000; text-style: bold;

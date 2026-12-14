@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 # Startet uConsole Deck im Vollbild – passend zum Grafiksystem.
-# Schriftgröße anpassbar:  DECK_FONT_SIZE=12 deck-launch
+#
+# Schriftgröße einstellen (ohne Code zu ändern):
+#   echo "SIZE=8" > ~/.config/uconsole-deck/launch.conf
+# oder einmalig:  DECK_FONT_SIZE=8 deck-launch
 DECK="$HOME/.venvs/deck/bin/deck"
 TITLE="uConsole Deck"
-SIZE="${DECK_FONT_SIZE:-11}"
+SIZE=8
+CONF="$HOME/.config/uconsole-deck/launch.conf"
+[ -f "$CONF" ] && . "$CONF"
+SIZE="${DECK_FONT_SIZE:-$SIZE}"
 
-# Wayland (Raspberry Pi OS Bookworm mit labwc/wayfire): foot kann echtes Vollbild
+# Wayland: foot kann echtes Vollbild. dpi-aware=no, sonst rechnet foot die
+# Punktgröße mit der hohen Pixeldichte des 5"-Displays hoch (riesige Schrift).
 if [ -n "$WAYLAND_DISPLAY" ] && command -v foot >/dev/null; then
   exec foot --fullscreen --title "$TITLE" --app-id uconsole-deck \
-    -o "font=monospace:size=$SIZE" "$DECK" "$@"
+    -o "font=DejaVu Sans Mono:size=$SIZE" -o dpi-aware=no "$DECK" "$@"
 fi
 
 # X11: xterm mit -fullscreen
