@@ -13,8 +13,10 @@ fi
 
 # X11: xterm mit -fullscreen
 if command -v xterm >/dev/null; then
-  exec env COLORTERM=truecolor xterm -fullscreen -T "$TITLE" -fa Monospace -fs "$SIZE" \
-    -bg black -fg '#FF8C1A' -bc -xrm 'XTerm*allowWindowOps: true' -e "$DECK" "$@"
+  exec env COLORTERM=truecolor xterm -fullscreen -T "$TITLE" \
+    -fa "DejaVu Sans Mono" -fs "$SIZE" -bg black -fg '#FF8C1A' -bc -u8 \
+    -xrm 'XTerm*directColor: true' -xrm 'XTerm*internalBorder: 0' \
+    -e "$DECK" "$@"
 fi
 
 if command -v xfce4-terminal >/dev/null; then

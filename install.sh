@@ -8,7 +8,14 @@ REPO_URL="${1:?Bitte Repo-URL angeben}"
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
-sudo apt-get install -y git bluez python3-venv python3-dev foot xterm
+# Fehler fremder Pakete (z. B. ein kaputtes DKMS-Modul) sollen die Installation nicht abbrechen
+sudo apt-get install -y git bluez python3-venv python3-dev foot xterm \
+  || echo "Hinweis: apt meldete einen Fehler (siehe oben) – meist ein anderes Paket. Installation läuft weiter."
+
+# xterm trägt sich sonst als Standard-Terminal ein – LXTerminal wiederherstellen
+if [ -x /usr/bin/lxterminal ]; then
+  sudo update-alternatives --set x-terminal-emulator /usr/bin/lxterminal >/dev/null 2>&1 || true
+fi
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
