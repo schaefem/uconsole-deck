@@ -47,6 +47,7 @@ ICONS: dict[str, tuple[str, ...]] = {
     "next_preset":    ("  │ │ │ │  ", " ─┼─┼─┼─┼─ ", "  │ │ │ │  ", " 315 · 868 "),
     "up":             ("     ▲     ", "    ███    ", "   █████   ", "  +25 kHz  "),
     "down":           ("  −25 kHz  ", "   █████   ", "    ███    ", "     ▼     "),
+    "test":           (" ┌──────┐  ", " │ •••• │  ", " │ ○━━━ │  ", " └──────┘ ?"),
     "details":        (" ┌───────┐ ", " │ ▬▬▬▬  │ ", " │ ▬▬▬   │ ", " └───────┘ "),
 }
 FALLBACK = ("  ╭─────╮  ", "  │  ?  │  ", "  │     │  ", "  ╰─────╯  ")
@@ -74,6 +75,7 @@ HELP: dict[str, str] = {
     "radio": "CC1101 / nRF24 am SPI erkennen",
     "details": "Attribut im Detail anzeigen",
     "note": "eigene Notiz/Name zum Gerät",
+    "test": "Passwortstärke des eigenen WLANs prüfen",
     "listen": "auf dieser Frequenz lauschen und Ausschläge zählen",
     "next_preset": "433 / 868 / 315 MHz / alle Bänder",
     "up": "Frequenz um 25 kHz erhöhen",

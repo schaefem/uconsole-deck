@@ -10,6 +10,7 @@ Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole.
 | **WLN** WLAN-Scanner | Netze mit Band, Kanal, Verschlüsselung (○ offen / ◐ WEP / ● WPA); Access Points orten |
 | **CAM** Kamera-Suche | WLAN wählen → alle Geräte darin mit Hersteller und Upload; Kameras (Espressif, Tuya, Hikvision …, dauerhafter Upload) werden markiert und lassen sich orten. Braucht einen WLAN-Stick mit **Monitor-Modus** (z. B. MT7612U, MT7921AU, AR9271) |
 | **SUB** Sub-GHz | Flipper Zero per USB: Band-Hopping 315/433/868/915 MHz, empfangene Signale sammeln (nur Empfang) |
+| **SEC** WLAN-Sicherheit | Versteckte Netze aufdecken (Name aus Anmelde-Rahmen) und die Passwortstärke des **eigenen** WLANs prüfen: wartet passiv auf einen Handshake und speichert ihn als .pcap für `aircrack-ng`. Nur Zuhören – kein Deauth, keine Injection. Braucht einen Monitor-Stick |
 | **RF**  Sub-GHz (CC1101) | Ohne Flipper über den CC1101 am All-In-One-Board: Spektrum 315/433/868 MHz oder alle Bänder, Max-Hold, Peaks; Lauschen mit Ausschlag-Liste; Sender orten (nur Empfang, experimentell) |
 | **LOG** Logbuch | Alle gesehenen Geräte (BT, WLAN, WLAN-Geräte, Tracker, Sub-GHz) mit Zeiten, Sichtungen, bestem Signal; Notizen (eigene Namen), Favoriten ★, Filter, Suche, Ereignisse, CSV-Export |
 | **SYS** System | Akku, Adapter, Funkchip-Check (CC1101/nRF24 am All-In-One-Board), Update |
@@ -84,4 +85,5 @@ melden sich über den Entry Point `uconsole_deck.modules` an.
 - **Notiz/Favorit** geht in BT-, WLAN- und Kamera-Liste mit `N` bzw. `*` (oder über das Menü).
 - **Kamera-Markierung (CAM)** in BT- und WLAN-Liste: Offline-Herstellerdatenbank (IEEE-OUI) + typische Kamera-Namen.
 - **Kamera-Suche** nutzt den Helfer `/usr/local/lib/uconsole-deck/deck-sniff` (root, per sudo-Regel nur dieses Programm). Er liest nur Kopfdaten (MAC, Größe, Signal), keine Inhalte. Nur zum Prüfen von Räumen nutzen, in denen man sich selbst aufhält.
+- **WLAN-Sicherheit** ist bewusst rein passiv: Es werden keine Pakete gesendet, keine Geräte getrennt. Der Passwort-Test ist nur fürs eigene Netz gedacht (Eigentums-Bestätigung) und speichert nach `~/uconsole-deck-export/`.
 - **Funkchip-Check** auch im Terminal: `deck --detect-radio`

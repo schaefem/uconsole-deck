@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
-"""deck-sniff – Monitor-Modus-Helfer für die Kamera-Suche im uConsole Deck.
+"""deck-sniff – Monitor-Modus-Helfer für das uConsole Deck.
 
 Läuft als root (per sudo-Regel nur genau dieses Programm), richtet ein
 Monitor-Interface auf einem WLAN-Adapter ein und wertet ausschließlich die
 unverschlüsselten Kopfdaten der Funkpakete aus: Absender/Empfänger-MAC,
-Paketgröße und Signalstärke. Inhalte werden weder gelesen noch gespeichert.
+Paketgröße, Signalstärke und die im Klartext gesendeten Netznamen (SSID).
+Inhalte verschlüsselter Pakete werden weder gelesen noch gespeichert.
 
-Ausgabe: jede Sekunde eine JSON-Zeile auf stdout.
+Es wird NICHTS gesendet (keine Injection, kein Deauth).
 
   deck-sniff --phy phy1 --channel 6 [--bssid aa:bb:cc:dd:ee:ff]
+             [--capture aa:bb:cc:dd:ee:ff --export-dir /pfad]
+
+--capture erfasst zusätzlich den WPA-Handshake des angegebenen Netzes, sobald
+sich ein Gerät dort anmeldet, und schreibt ihn als .pcap – gedacht, um die
+Stärke des EIGENEN WLAN-Passworts offline zu prüfen.
 """
 
 import argparse
@@ -19,7 +25,6 @@ import select
 import signal
 import socket
 import struct
-import subprocess
 import sys
 import time
 from collections import deque
@@ -30,6 +35,8 @@ ETH_P_ALL = 0x0003
 
 
 def run(*cmd, check=True):
+    import subprocess
+
     r = subprocess.run(cmd, capture_output=True, text=True)
     if check and r.returncode:
         raise RuntimeError(f"{' '.join(cmd)}: {(r.stderr or r.stdout).strip()}")
@@ -60,7 +67,6 @@ def parse_radiotap(pkt):
         if not p & 0x80000000:
             break
     present, sig, flags = words[0], None, 0
-    # Bit: (Ausrichtung, Größe) – TSFT, Flags, Rate, Channel, FHSS, dBm-Antennensignal
     layout = {0: (8, 8), 1: (1, 1), 2: (1, 1), 3: (2, 4), 4: (2, 2), 5: (1, 1)}
     for bit in range(6):
         if present & (1 << bit):
@@ -76,21 +82,78 @@ def parse_radiotap(pkt):
     return rt_len, sig, flags
 
 
-def parse_ssid(body):
-    i = 12  # Timestamp(8) + Intervall(2) + Capabilities(2)
+def parse_tagged_ssid(body, start):
+    """Sucht das SSID-Element (Tag 0) ab Offset `start` in den Tagged Params."""
+    i = start
     while i + 2 <= len(body):
         tag, ln = body[i], body[i + 1]
         if tag == 0:
-            return body[i + 2:i + 2 + ln].decode("utf-8", "replace")
+            raw = body[i + 2:i + 2 + ln]
+            if raw and any(raw):
+                return raw.decode("utf-8", "replace")
+            return ""
         i += 2 + ln
     return ""
 
 
+def header_len(frame):
+    """802.11-Headerlänge inkl. optionalem QoS-Feld (ohne addr4/WDS)."""
+    fc = frame[0]
+    qos = ((fc >> 2) & 3) == 2 and (fc >> 4) & 0x08
+    return 24 + (2 if qos else 0)
+
+
+SNAP_EAPOL = b"\xaa\xaa\x03\x00\x00\x00\x88\x8e"
+
+
+def eapol_message(frame):
+    """→ (Client-MAC, Nachrichtennummer 1–4) für einen EAPOL-Key-Rahmen, sonst None."""
+    fl = frame[1]
+    hl = header_len(frame)
+    if len(frame) < hl + len(SNAP_EAPOL) + 4 or frame[hl:hl + 8] != SNAP_EAPOL:
+        return None
+    eapol = frame[hl + 8:]
+    if len(eapol) < 7 or eapol[1] != 3:  # EAPOL-Key
+        return None
+    key_info = struct.unpack_from(">H", eapol, 5)[0]
+    ack = bool(key_info & 0x0080)
+    mic = bool(key_info & 0x0100)
+    install = bool(key_info & 0x0040)
+    secure = bool(key_info & 0x0200)
+    a1, a2 = frame[4:10], frame[10:16]
+    if ack and not mic:
+        return mac(a1), 1            # AP → STA
+    if mic and not ack and not secure and not install:
+        return mac(a2), 2            # STA → AP
+    if mic and ack and install:
+        return mac(a1), 3            # AP → STA
+    if mic and secure and not ack:
+        return mac(a2), 4            # STA → AP
+    return None
+
+
+def write_pcap(path, beacon, eapol_frames):
+    """Schreibt 802.11-Rahmen (ohne Radiotap/FCS) als pcap, lesbar für aircrack-ng."""
+    with open(path, "wb") as f:
+        f.write(struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 105))  # DLT_IEEE802_11
+        for frame in ([beacon] if beacon else []) + eapol_frames:
+            ts = time.time()
+            f.write(struct.pack("<IIII", int(ts), int(ts % 1 * 1e6), len(frame), len(frame)))
+            f.write(frame)
+
+
 class Stats:
-    def __init__(self, bssid_filter):
+    def __init__(self, bssid_filter, capture="", export_dir=""):
         self.bssid = bssid_filter
+        self.capture = capture
+        self.export_dir = export_dir
         self.sta = {}
         self.aps = {}
+        self.ssids = {}              # bssid -> {"ssid", "revealed"}
+        self.beacon = None           # roher Beacon des Zielnetzes (für pcap)
+        self.hs = {}                 # client -> {msg: frame}
+        self.capture_done = False
+        self.capture_path = ""
 
     def station(self, addr):
         s = self.sta.get(addr)
@@ -100,6 +163,31 @@ class Stats:
                                   "hist": deque(maxlen=6)}
         return s
 
+    def _see_ssid(self, bssid, ssid, revealed):
+        cur = self.ssids.get(bssid)
+        if ssid and (cur is None or not cur["ssid"]):
+            self.ssids[bssid] = {"ssid": ssid, "revealed": revealed}
+        elif cur is None:
+            self.ssids[bssid] = {"ssid": "", "revealed": False}
+
+    def _capture_eapol(self, frame):
+        res = eapol_message(frame)
+        if not res:
+            return
+        client, msg = res
+        self.hs.setdefault(client, {})[msg] = frame
+        got = self.hs[client]
+        if not self.capture_done and ((1 in got and 2 in got) or (2 in got and 3 in got)):
+            frames = [got[m] for m in sorted(got)]
+            self.capture_path = os.path.join(
+                self.export_dir, f"handshake-{self.capture.replace(':', '')}-"
+                                 f"{time.strftime('%Y%m%d-%H%M%S')}.pcap")
+            try:
+                write_pcap(self.capture_path, self.beacon, frames)
+                self.capture_done = True
+            except OSError:
+                self.capture_path = ""
+
     def handle(self, frame, sig, now):
         if len(frame) < 24:
             return
@@ -107,6 +195,8 @@ class Stats:
         ftype, sub = (fc >> 2) & 3, fc >> 4
         a1, a2, a3 = frame[4:10], frame[10:16], frame[16:22]
         if ftype == 2:  # Datenrahmen
+            if self.capture and (mac(a1) == self.capture or mac(a2) == self.capture):
+                self._capture_eapol(frame)
             tods, fromds = fl & 1, fl & 2
             if tods and not fromds:
                 bssid, sta, up = mac(a1), a2, True
@@ -115,7 +205,7 @@ class Stats:
             else:
                 return
             if sta[0] & 1 or (self.bssid and bssid != self.bssid):
-                return  # Multicast/Broadcast oder anderes Netz
+                return
             s = self.station(mac(sta))
             s["bssid"], s["frames"], s["last"] = bssid, s["frames"] + 1, now
             s["up" if up else "down"] += len(frame)
@@ -125,10 +215,22 @@ class Stats:
                 self.aps[bssid]["rssi"] = sig
         elif ftype == 0 and sub in (5, 8):  # Probe Response / Beacon
             bssid = mac(a3)
+            ssid = parse_tagged_ssid(frame[24:], 12)  # nach Timestamp+Intervall+Caps
             ap = self.aps.setdefault(bssid, {"bssid": bssid, "ssid": "", "rssi": None, "last": 0.0})
-            ap["ssid"] = parse_ssid(frame[24:]) or ap["ssid"]
-            ap["rssi"], ap["last"] = sig, now
-        elif ftype == 0 and sub == 4 and not self.bssid:  # Probe Request (sucht ein Netz)
+            ap["ssid"], ap["rssi"], ap["last"] = ssid or ap["ssid"], sig, now
+            self._see_ssid(bssid, ssid, False)
+            if self.capture and bssid == self.capture and self.beacon is None and sub == 8:
+                self.beacon = frame
+        elif ftype == 0 and sub in (0, 2):  # (Re)Assoc Request – verrät versteckte SSID
+            bssid = mac(a3)
+            fixed = 10 if sub == 2 else 4   # reassoc: +current AP
+            ssid = parse_tagged_ssid(frame[24:], fixed)
+            if ssid:
+                self._see_ssid(bssid, ssid, True)
+                ap = self.aps.get(bssid)
+                if ap and not ap["ssid"]:
+                    ap["ssid"] = ssid
+        elif ftype == 0 and sub == 4 and not self.bssid:  # Probe Request
             if a2[0] & 1:
                 return
             s = self.station(mac(a2))
@@ -149,7 +251,13 @@ class Stats:
                           "down_rate": (s["down"] - d0) / dt if len(s["hist"]) > 1 else 0.0,
                           "age": now - s["last"]})
         aps = [a | {"age": now - a["last"]} for a in self.aps.values() if now - a["last"] < 120]
-        return {"channel": channel, "stations": out, "aps": aps}
+        ssids = [{"bssid": b, **v} for b, v in self.ssids.items()]
+        snap = {"channel": channel, "stations": out, "aps": aps, "ssids": ssids}
+        if self.capture:
+            msgs = sorted({m for got in self.hs.values() for m in got})
+            snap["handshake"] = {"messages": msgs, "done": self.capture_done,
+                                 "path": self.capture_path}
+        return snap
 
 
 def main():
@@ -157,19 +265,23 @@ def main():
     ap.add_argument("--phy", required=True)
     ap.add_argument("--channel", required=True, type=int)
     ap.add_argument("--bssid", default="")
+    ap.add_argument("--capture", default="")
+    ap.add_argument("--export-dir", default="")
     args = ap.parse_args()
     if not re.fullmatch(r"phy\d{1,3}", args.phy) or not 1 <= args.channel <= 196:
         emit({"error": "ungültige Parameter"})
         return 2
-    bssid = args.bssid.lower()
-    if bssid and not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", bssid):
-        emit({"error": "ungültige BSSID"})
+    both = {"bssid": args.bssid.lower(), "capture": args.capture.lower()}
+    for v in both.values():
+        if v and not re.fullmatch(r"([0-9a-f]{2}:){5}[0-9a-f]{2}", v):
+            emit({"error": "ungültige MAC"})
+            return 2
+    if both["capture"] and not os.path.isdir(args.export_dir):
+        emit({"error": "export-dir fehlt"})
         return 2
 
-    # andere Interfaces dieses Adapters stören beim Kanalwechsel → kurz abschalten
-    downed = []
     devs = run("iw", "dev").stdout
-    current = None
+    current, downed = None, []
     for line in devs.splitlines():
         line = line.strip()
         if line.startswith("phy#"):
@@ -185,9 +297,8 @@ def main():
             run("ip", "link", "set", name, "up", check=False)
         sys.exit(0)
 
-    signal.signal(signal.SIGTERM, cleanup)
-    signal.signal(signal.SIGINT, cleanup)
-    signal.signal(signal.SIGHUP, cleanup)
+    for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(s, cleanup)
 
     try:
         run("iw", "dev", MON, "del", check=False)
@@ -207,7 +318,8 @@ def main():
         emit({"error": str(exc)})
         cleanup()
 
-    stats, next_emit = Stats(bssid), time.monotonic() + 1
+    stats = Stats(both["bssid"], both["capture"], args.export_dir)
+    next_emit = time.monotonic() + 1
     try:
         while True:
             ready, _, _ = select.select([sock], [], [], 0.3)
