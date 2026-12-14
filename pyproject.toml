@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "uconsole-deck"
+version = "0.1.0"
+description = "Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole"
+requires-python = ">=3.10"
+dependencies = ["textual>=0.80", "bleak>=0.22"]
+
+[project.scripts]
+deck = "deck.__main__:main"
+
+# Externe Module können sich hier einklinken, z. B. in ihrem eigenen Paket:
+# [project.entry-points."uconsole_deck.modules"]
+# mein_modul = "mein_paket:MeinModul"
+
+[tool.setuptools.packages.find]
+include = ["deck*"]

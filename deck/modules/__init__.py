@@ -1,0 +1,40 @@
+"""Modul-Registry: eingebaute Module + Plugins über Entry Points."""
+
+from __future__ import annotations
+
+from importlib.metadata import entry_points
+
+from .base import DeckModule
+
+ENTRY_POINT_GROUP = "uconsole_deck.modules"
+
+
+def _builtin() -> list[type[DeckModule]]:
+    from .bt_scanner import BtScannerModule
+    from .placeholders import GpsModule, NetModule, SdrModule, SystemModule
+
+    return [BtScannerModule, GpsModule, NetModule, SdrModule, SystemModule]
+
+
+def discover() -> list[DeckModule]:
+    classes = _builtin()
+    for ep in entry_points(group=ENTRY_POINT_GROUP):
+        try:
+            cls = ep.load()
+        except Exception:  # defektes Plugin darf das Menü nicht killen
+            continue
+        if cls not in classes:
+            classes.append(cls)
+
+    seen: set[str] = set()
+    modules: list[DeckModule] = []
+    for cls in classes:
+        module = cls()
+        if module.id in seen:
+            continue
+        seen.add(module.id)
+        modules.append(module)
+    return sorted(modules, key=lambda m: (m.order, m.name))
+
+
+__all__ = ["DeckModule", "discover"]
