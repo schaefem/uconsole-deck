@@ -34,4 +34,23 @@ if ! groups | grep -qw bluetooth; then
   echo "Zur Gruppe 'bluetooth' hinzugefügt – einmal ab- und wieder anmelden."
 fi
 
+# Starter für Menü und Desktop
+mkdir -p "$HOME/.local/share/applications"
+cat > "$HOME/.local/share/applications/uconsole-deck.desktop" <<EOD
+[Desktop Entry]
+Type=Application
+Name=uConsole Deck
+Comment=Modulares Terminal-Multitool
+Exec=x-terminal-emulator -e $VENV/bin/deck
+Icon=utilities-terminal
+Terminal=false
+Categories=Utility;
+EOD
+DESKTOP_DIR="$(xdg-user-dir DESKTOP 2>/dev/null || echo "$HOME/Desktop")"
+if [ -d "$DESKTOP_DIR" ]; then
+  cp "$HOME/.local/share/applications/uconsole-deck.desktop" "$DESKTOP_DIR/"
+  chmod +x "$DESKTOP_DIR/uconsole-deck.desktop"
+  gio set "$DESKTOP_DIR/uconsole-deck.desktop" metadata::trusted true 2>/dev/null || true
+fi
+
 echo "Fertig. Start mit:  deck   (Test ohne Hardware: deck --demo)"
