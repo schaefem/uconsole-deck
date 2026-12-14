@@ -8,7 +8,7 @@ REPO_URL="${1:?Bitte Repo-URL angeben}"
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
-sudo apt-get install -y git bluez python3-venv
+sudo apt-get install -y git bluez python3-venv python3-dev alsa-utils
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
@@ -19,6 +19,15 @@ fi
 python3 -m venv "$VENV"
 "$VENV/bin/pip" install --upgrade pip
 "$VENV/bin/pip" install -e "$DIR"
+# optional: Funkchip-Erkennung am All-In-One-Board (SPI)
+"$VENV/bin/pip" install spidev || echo "spidev nicht installiert – Funkchip-Check entfällt"
+
+# Für Flipper Zero (USB-Seriell) und SPI-Zugriff ohne sudo
+for g in dialout spi; do
+  if getent group "$g" >/dev/null && ! groups | grep -qw "$g"; then
+    sudo usermod -aG "$g" "$USER"
+  fi
+done
 
 mkdir -p "$HOME/.local/bin"
 ln -sf "$VENV/bin/deck" "$HOME/.local/bin/deck"
@@ -31,18 +40,19 @@ fi
 
 if ! groups | grep -qw bluetooth; then
   sudo usermod -aG bluetooth "$USER"
-  echo "Zur Gruppe 'bluetooth' hinzugefügt – einmal ab- und wieder anmelden."
 fi
+echo "Falls neue Gruppen (bluetooth/dialout/spi) dazugekommen sind: einmal ab- und wieder anmelden."
 
-# Starter für Menü und Desktop
-mkdir -p "$HOME/.local/share/applications"
+# Starter für Menü und Desktop (mit eigenem Icon)
+mkdir -p "$HOME/.local/share/applications" "$HOME/.local/share/icons"
+cp "$DIR/assets/uconsole-deck.svg" "$HOME/.local/share/icons/uconsole-deck.svg"
 cat > "$HOME/.local/share/applications/uconsole-deck.desktop" <<EOD
 [Desktop Entry]
 Type=Application
 Name=uConsole Deck
 Comment=Modulares Terminal-Multitool
 Exec=x-terminal-emulator -e $VENV/bin/deck
-Icon=utilities-terminal
+Icon=$HOME/.local/share/icons/uconsole-deck.svg
 Terminal=false
 Categories=Utility;
 EOD

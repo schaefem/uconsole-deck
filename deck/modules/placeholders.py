@@ -25,11 +25,6 @@ class GpsModule(_Planned):
     description = "Position, Satelliten, Wardriving-Log"
 
 
-class NetModule(_Planned):
-    id, name, icon, order = "net", "Netzwerk", "NET", 30
-    description = "WLAN-Scan, Ping/Portscan, WireGuard"
-
-
 class SdrModule(_Planned):
     id, name, icon, order = "sdr", "SDR", "SDR", 40
     description = "Frequenzscanner (RTL-SDR)"
@@ -41,6 +36,7 @@ class SystemScreen(Screen):
         Binding("u", "update", "Update installieren"),
         Binding("p", "check", "Auf Updates prüfen"),
         Binding("r", "restart", "Neustart"),
+        Binding("f", "radio", "Funkchip prüfen"),
     ]
 
     def compose(self) -> ComposeResult:
@@ -48,6 +44,8 @@ class SystemScreen(Screen):
         yield Static(id="sysinfo", classes="panel")
         yield Static("UPDATE", classes="title")
         yield Static("…", id="update", classes="panel")
+        yield Static("FUNKCHIP (ALL-IN-ONE-BOARD)", classes="title")
+        yield Static("f = CC1101 / nRF24 an SPI erkennen", id="radio", classes="panel")
         yield Footer()
 
     def on_mount(self) -> None:
@@ -101,6 +99,22 @@ class SystemScreen(Screen):
             self._show(f"[b red]Fehler:[/] {msg}")
         self._busy = False
 
+    def action_radio(self) -> None:
+        self.run_worker(self._radio(), group="radio")
+
+    async def _radio(self) -> None:
+        import asyncio
+
+        from ..radio_detect import detect, format_result
+
+        box = self.query_one("#radio", Static)
+        if self.app.demo:
+            box.update("Demo-Modus: Gerät /dev/spidev4.0\nErgebnis: CC1101 (Sub-GHz) [simuliert]")
+            return
+        box.update("Prüfe …")
+        res = await asyncio.get_running_loop().run_in_executor(None, detect)
+        box.update(format_result(res))
+
     def action_restart(self) -> None:
         self.app.restart_requested = True
         self.app.exit()
@@ -108,7 +122,7 @@ class SystemScreen(Screen):
 
 class SystemModule(DeckModule):
     id, name, icon, order = "system", "System", "SYS", 90
-    description = "Akku, Adapter, Systeminfo, Update"
+    description = "Akku, Adapter, Funkchip-Check, Update"
 
     def create_screen(self, app):
         return SystemScreen()

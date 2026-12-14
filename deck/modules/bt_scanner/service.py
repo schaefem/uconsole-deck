@@ -5,93 +5,37 @@ from __future__ import annotations
 import asyncio
 import math
 import random
-import time
-from collections import deque
-from dataclasses import dataclass, field
 
-# Bluetooth SIG Company Identifiers (Auswahl)
-VENDORS = {
-    0x004C: "Apple",
-    0x0006: "Microsoft",
-    0x0075: "Samsung",
-    0x00E0: "Google",
-    0x0087: "Garmin",
-    0x0059: "Nordic",
-    0x02E5: "Espressif",
-    0x038F: "Xiaomi",
-    0x012D: "Sony",
-}
-
-DEFAULT_REF_RSSI_1M = -59  # typische Signalstärke in 1 m Abstand
-PATH_LOSS_N = 2.5  # 2 = Freifeld, 2.5–3.5 = Innenräume
-ALPHA = 0.3  # Glättungsfaktor (EMA): kleiner = ruhiger, aber träger
-
-
-@dataclass
-class DeviceTrack:
-    address: str
-    name: str = ""
-    vendor: str = ""
-    tx_power: int | None = None
-    rssi: float = -100.0  # geglättet
-    raw_rssi: int = -100
-    count: int = 0
-    first_seen: float = field(default_factory=time.monotonic)
-    last_seen: float = field(default_factory=time.monotonic)
-    history: deque = field(default_factory=lambda: deque(maxlen=240))  # (t, rssi)
-
-    def update(self, rssi: int) -> None:
-        now = time.monotonic()
-        self.raw_rssi = rssi
-        self.rssi = float(rssi) if self.count == 0 else self.rssi + ALPHA * (rssi - self.rssi)
-        self.count += 1
-        self.last_seen = now
-        self.history.append((now, self.rssi))
-
-    @property
-    def age(self) -> float:
-        return time.monotonic() - self.last_seen
-
-    @property
-    def label(self) -> str:
-        return self.name or "(ohne Namen)"
-
-    def distance_m(self) -> float:
-        """Grobe Schätzung per Log-Distance-Pfadverlustmodell."""
-        ref = self.tx_power - 41 if self.tx_power is not None else DEFAULT_REF_RSSI_1M
-        return 10 ** ((ref - self.rssi) / (10 * PATH_LOSS_N))
-
-    def trend(self, window: float = 3.0) -> float:
-        """dB-Änderung gegenüber dem Wert vor `window` Sekunden (+ = wärmer)."""
-        if len(self.history) < 2:
-            return 0.0
-        cutoff = self.history[-1][0] - window
-        past = self.history[0][1]
-        for t, value in self.history:
-            if t >= cutoff:
-                break
-            past = value
-        return self.rssi - past
+from ...tracking import DEFAULT_REF_RSSI_1M, PATH_LOSS_N, Track
+from .ident import VENDORS, category_from
 
 
 class ScanService:
     def __init__(self) -> None:
-        self.devices: dict[str, DeviceTrack] = {}
+        self.devices: dict[str, Track] = {}
         self.running = False
+        self.paused = False
         self.error: str | None = None
 
     async def start(self) -> None: ...
 
     async def stop(self) -> None: ...
 
+    async def pause(self) -> None:
+        self.paused = True
+
+    async def resume(self) -> None:
+        self.paused = False
+
     def clear(self) -> None:
         self.devices.clear()
 
-    def _on_adv(self, address, rssi, name, tx_power, manufacturer_ids) -> None:
+    def _on_adv(self, address, rssi, name, tx_power, manufacturer_ids,
+                addr_type=None, paired=False, category=None) -> None:
         dev = self.devices.get(address)
         if dev is None:
-            dev = self.devices[address] = DeviceTrack(address)
-        if name:
+            dev = self.devices[address] = Track(address)
+        if name:  # einmal gelernten Namen behalten, auch wenn er mal fehlt
             dev.name = name
         if tx_power is not None:
             dev.tx_power = tx_power
@@ -100,13 +44,23 @@ class ScanService:
                 dev.vendor = VENDORS[mid]
                 break
             dev.vendor = dev.vendor or f"0x{mid:04X}"
+        if addr_type:
+            dev.info["addr_type"] = addr_type
+        dev.info["paired"] = bool(paired)
+        if category:
+            dev.info["category"] = category
         dev.update(rssi)
 
-    def visible(self, max_age: float = 30.0, named_only: bool = False) -> list[DeviceTrack]:
-        devs = [d for d in self.devices.values() if d.age <= max_age]
+    def visible(self, max_age: float = 30.0, named_only: bool = False) -> list[Track]:
+        devs = [d for d in self.devices.values() if self.paused or d.age <= max_age]
         if named_only:
             devs = [d for d in devs if d.name]
-        return sorted(devs, key=lambda d: d.rssi, reverse=True)
+        return devs
+
+    async def probe(self, address: str, progress) -> dict:
+        from .probe import probe_device
+
+        return await probe_device(self, address, progress)
 
 
 class BleakScanService(ScanService):
@@ -116,22 +70,20 @@ class BleakScanService(ScanService):
         from bleak import BleakScanner
 
         self._scanner = BleakScanner(detection_callback=self._callback)
+        await self.resume()
+
+    async def resume(self) -> None:
+        if self.running:
+            self.paused = False
+            return
         try:
             await self._scanner.start()
-            self.running = True
+            self.running, self.paused, self.error = True, False, None
         except Exception as exc:  # z. B. Adapter aus, BlueZ fehlt, keine Rechte
             self.error = str(exc) or exc.__class__.__name__
 
-    def _callback(self, device, adv) -> None:
-        self._on_adv(
-            device.address,
-            adv.rssi,
-            adv.local_name or device.name or "",
-            adv.tx_power,
-            list(adv.manufacturer_data.keys()),
-        )
-
-    async def stop(self) -> None:
+    async def pause(self) -> None:
+        self.paused = True
         if self.running:
             self.running = False
             try:
@@ -139,14 +91,39 @@ class BleakScanService(ScanService):
             except Exception:
                 pass
 
+    async def stop(self) -> None:
+        await self.pause()
+
+    def _callback(self, device, adv) -> None:
+        addr_type, paired, appearance = None, False, None
+        try:  # BlueZ-Eigenschaften, nicht in jeder bleak-Version vorhanden
+            props = device.details.get("props", {})
+            addr_type = props.get("AddressType")
+            paired = bool(props.get("Paired") or props.get("Bonded"))
+            appearance = props.get("Appearance")
+        except Exception:
+            pass
+        self._on_adv(
+            device.address,
+            adv.rssi,
+            adv.local_name or device.name or "",
+            adv.tx_power,
+            list(adv.manufacturer_data.keys()),
+            addr_type,
+            paired,
+            category_from(appearance, adv.service_uuids),
+        )
+
 
 class DemoScanService(ScanService):
     """Simulierte Geräte, die sich zufällig bewegen – zum Testen ohne Hardware."""
 
     _PROFILES = [
-        ("", 0x004C), ("Galaxy Buds2", 0x0075), ("Mi Smart Band 7", 0x038F),
-        ("Forerunner 255", 0x0087), ("ESP32-Sensor", 0x02E5), ("", 0x0006),
-        ("WH-1000XM4", 0x012D), ("Pixel 8", 0x00E0),
+        ("", 0x004C, "random", None), ("Galaxy Buds2", 0x0075, "random", None),
+        ("Mi Smart Band 7", 0x038F, "public", "Uhr"), ("Forerunner 255", 0x0087, "public", "Sportuhr"),
+        ("ESP32-Sensor", 0x02E5, "public", "Umweltsensor"), ("", 0x0006, "random", None),
+        ("WH-1000XM4", 0x012D, "public", None), ("MX Master 3", 0x0006, "random", "Maus"),
+        ("Pixel 8", 0x00E0, "random", "Telefon"),
     ]
 
     async def start(self) -> None:
@@ -154,20 +131,23 @@ class DemoScanService(ScanService):
         self._sim = [
             {
                 "addr": ":".join(f"{rnd.randrange(256):02X}" for _ in range(6)),
-                "name": name, "mid": mid, "dist": rnd.uniform(0.5, 15.0),
+                "name": n, "mid": mid, "typ": typ, "cat": cat, "dist": rnd.uniform(0.5, 15.0),
             }
-            for name, mid in self._PROFILES
+            for n, mid, typ, cat in self._PROFILES
         ]
+        self._sim[-1]["paired"] = True
         self.running = True
         self._task = asyncio.create_task(self._loop())
 
     async def _loop(self) -> None:
         while self.running:
-            for s in self._sim:
-                s["dist"] = min(25.0, max(0.3, s["dist"] * math.exp(random.gauss(0, 0.04))))
-                if random.random() < 0.7:
-                    rssi = DEFAULT_REF_RSSI_1M - 10 * PATH_LOSS_N * math.log10(s["dist"])
-                    self._on_adv(s["addr"], int(rssi + random.gauss(0, 3)), s["name"], None, [s["mid"]])
+            if not self.paused:
+                for s in self._sim:
+                    s["dist"] = min(25.0, max(0.3, s["dist"] * math.exp(random.gauss(0, 0.04))))
+                    if random.random() < 0.7:
+                        rssi = DEFAULT_REF_RSSI_1M - 10 * PATH_LOSS_N * math.log10(s["dist"])
+                        self._on_adv(s["addr"], int(rssi + random.gauss(0, 3)), s["name"], None,
+                                     [s["mid"]], s["typ"], s.get("paired", False), s["cat"])
             await asyncio.sleep(0.2)
 
     async def stop(self) -> None:
@@ -175,6 +155,15 @@ class DemoScanService(ScanService):
         task = getattr(self, "_task", None)
         if task:
             task.cancel()
+
+    async def probe(self, address: str, progress) -> dict:
+        from .probe import demo_result
+
+        for phase in ("Verbinde …", "Prüfe Dienste …", "Lese Attribute …", "Pairing-Versuch …"):
+            progress(phase)
+            await asyncio.sleep(0.4)
+        dev = self.devices.get(address)
+        return demo_result(address, dev.label if dev else address)
 
 
 def create_service(demo: bool = False) -> ScanService:

@@ -11,9 +11,11 @@ ENTRY_POINT_GROUP = "uconsole_deck.modules"
 
 def _builtin() -> list[type[DeckModule]]:
     from .bt_scanner import BtScannerModule
-    from .placeholders import GpsModule, NetModule, SdrModule, SystemModule
+    from .placeholders import GpsModule, SdrModule, SystemModule
+    from .subghz import SubGhzModule
+    from .wifi import WifiModule
 
-    return [BtScannerModule, GpsModule, NetModule, SdrModule, SystemModule]
+    return [BtScannerModule, WifiModule, SubGhzModule, GpsModule, SdrModule, SystemModule]
 
 
 def discover() -> list[DeckModule]:

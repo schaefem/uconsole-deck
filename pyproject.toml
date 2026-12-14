@@ -4,10 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "uconsole-deck"
-version = "0.1.0"
+version = "0.2.0"
 description = "Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole"
 requires-python = ">=3.10"
-dependencies = ["textual>=0.80", "bleak>=0.22"]
+dependencies = ["textual>=0.80", "bleak>=0.22", "pyserial>=3.5"]
+
+[project.optional-dependencies]
+radio = ["spidev>=3.6"]
 
 [project.scripts]
 deck = "deck.__main__:main"

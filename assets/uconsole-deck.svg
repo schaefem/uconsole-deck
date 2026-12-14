@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <!-- Hintergrund: abgerundetes Quadrat -->
+  <rect width="128" height="128" rx="20" fill="#1a1a2e"/>
+
+  <!-- Radar-Ringe -->
+  <circle cx="64" cy="68" r="44" fill="none" stroke="#e8943a" stroke-width="1.5" opacity="0.3"/>
+  <circle cx="64" cy="68" r="30" fill="none" stroke="#e8943a" stroke-width="1.5" opacity="0.5"/>
+  <circle cx="64" cy="68" r="16" fill="none" stroke="#e8943a" stroke-width="1.5" opacity="0.7"/>
+
+  <!-- Radar-Sweep (Kegel) -->
+  <path d="M64,68 L34,30 A50,50 0 0,1 82,28 Z" fill="#e8943a" opacity="0.15"/>
+
+  <!-- Scan-Linie -->
+  <line x1="64" y1="68" x2="82" y2="28" stroke="#e8943a" stroke-width="2" opacity="0.9"/>
+
+  <!-- Mittelpunkt -->
+  <circle cx="64" cy="68" r="3" fill="#d4a0e8"/>
+
+  <!-- Erkannte "Signale" als Punkte -->
+  <circle cx="48" cy="48" r="3.5" fill="#6fc3df" opacity="0.9"/>
+  <circle cx="78" cy="55" r="2.5" fill="#d4a0e8" opacity="0.8"/>
+  <circle cx="55" cy="82" r="2" fill="#e8943a" opacity="0.7"/>
+
+  <!-- WLAN-Symbol oben links -->
+  <path d="M18,22 Q24,14 30,22" fill="none" stroke="#6fc3df" stroke-width="2" stroke-linecap="round"/>
+  <path d="M21,22 Q24,17 27,22" fill="none" stroke="#6fc3df" stroke-width="2" stroke-linecap="round"/>
+  <circle cx="24" cy="23" r="1.5" fill="#6fc3df"/>
+
+  <!-- BT-Symbol oben rechts -->
+  <path d="M100,15 L106,20 L100,25 M100,15 L106,20 L100,25 L103,20 L100,15" fill="none" stroke="#d4a0e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <line x1="97" y1="18" x2="106" y2="22" stroke="#d4a0e8" stroke-width="1.5" stroke-linecap="round"/>
+  <line x1="97" y1="22" x2="106" y2="18" stroke="#d4a0e8" stroke-width="1.5" stroke-linecap="round"/>
+
+  <!-- Dekorative Balken unten (LCARS-Stil) -->
+  <rect x="12" y="108" width="28" height="8" rx="4" fill="#e8943a"/>
+  <rect x="44" y="108" width="14" height="8" rx="4" fill="#d4a0e8"/>
+  <rect x="62" y="108" width="54" height="8" rx="4" fill="#6fc3df"/>
+</svg>

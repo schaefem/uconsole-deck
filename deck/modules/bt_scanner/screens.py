@@ -1,51 +1,93 @@
-"""Scanner-Liste und Ortungsansicht ("heiß/kalt")."""
+"""Scanner-Liste, Ortung und Sicherheits-Test für Bluetooth LE."""
 
 from __future__ import annotations
 
-import time
-
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.screen import Screen
-from textual.widgets import DataTable, Digits, Footer, Sparkline, Static
+from textual.containers import Vertical
+from textual.screen import ModalScreen, Screen
+from textual.widgets import DataTable, Footer, Static
 
+from ...locator import LocatorScreen, fmt_dist, signal_bar
+from ...tracking import StableOrder, Track
+from .ident import format_value, lookup_oui
 from .service import ScanService
 
 
-def signal_bar(rssi: float, width: int = 10) -> str:
-    frac = max(0.0, min(1.0, (rssi + 100) / 70))  # -100 dBm … -30 dBm
-    filled = round(frac * width)
-    return "█" * filled + "░" * (width - filled)
+def security_symbol(t: Track) -> str:
+    """✓ gekoppelt · ◆ feste Adresse (identifizierbar) · ◇ Zufallsadresse"""
+    if t.info.get("paired"):
+        return "✓"
+    if t.info.get("addr_type") == "public":
+        return "◆"
+    if t.info.get("addr_type") == "random":
+        return "◇"
+    return " "
 
 
-def fmt_dist(m: float) -> str:
-    return f"{m:.1f} m" if m < 10 else f"{m:.0f} m"
+def security_text(t: Track) -> str:
+    if t.info.get("paired"):
+        return "✓ mit diesem Gerät gekoppelt"
+    if t.info.get("addr_type") == "public":
+        return "◆ feste Adresse – dauerhaft identifizierbar"
+    if t.info.get("addr_type") == "random":
+        return "◇ Zufallsadresse – Privacy aktiv"
+    return ""
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    BINDINGS = [
+        Binding("j,y", "answer(True)", "Ja"),
+        Binding("n,escape", "answer(False)", "Nein"),
+    ]
+
+    def __init__(self, text: str) -> None:
+        super().__init__()
+        self.text = text
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="dialog"):
+            yield Static(self.text)
+            yield Static("[b]j[/b] = ja   ·   [b]n[/b] = nein", classes="status")
+
+    def action_answer(self, value: bool) -> None:
+        self.dismiss(value)
 
 
 class ScannerScreen(Screen):
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
-        Binding("n", "toggle_named", "Nur benannte"),
-        Binding("space", "toggle_freeze", "Einfrieren"),
-        Binding("c", "clear", "Leeren"),
+        Binding("t", "probe", "Sicherheits-Test"),
+        Binding("space", "toggle_pause", "Pause"),
+        Binding("h", "hide", "Name ausblenden"),
+        Binding("H", "unhide", "Alle einblenden", show=False),
+        Binding("s", "toggle_sort", "Sortierung", show=False),
+        Binding("n", "toggle_named", "Nur benannte", show=False),
+        Binding("c", "clear", "Leeren", show=False),
     ]
 
     def __init__(self, service: ScanService) -> None:
         super().__init__()
         self.service = service
         self.named_only = False
-        self.frozen = False
+        self.hidden: set[str] = set()
+        self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
         yield Static("BLUETOOTH-SCANNER", classes="title")
         yield Static("Starte Scan …", id="scaninfo", classes="status")
         yield DataTable(id="devices", cursor_type="row")
+        yield Static(
+            "✓ gekoppelt ◆ feste Adr. ◇ Zufallsadr. · Enter orten · t Test · "
+            "h/H aus-/einblenden · s Sort. · n benannte",
+            classes="status",
+        )
         yield Footer()
 
     async def on_mount(self) -> None:
         table = self.query_one(DataTable)
-        table.add_columns("Signal", "RSSI", "~Dist", "Name", "Adresse", "Hersteller", "Zul.")
+        table.add_columns("Signal", "RSSI", "~Dist", " ", "Name", "Typ", "Hersteller", "Adresse", "Zul.")
         await self.service.start()
         self.set_interval(0.5, self.refresh_table)
         table.focus()
@@ -58,33 +100,26 @@ class ScannerScreen(Screen):
         if self.service.error:
             info.update(f"[b red]Fehler:[/] {self.service.error}")
             return
-        devices = self.service.visible(named_only=self.named_only)
-        flags = []
+        devices = [d for d in self.service.visible(named_only=self.named_only)
+                   if not (d.name and d.name in self.hidden)]
+        devices = self.order.apply(devices)
+        flags = ["▼ stärkste oben" if self.order.descending else "▲ schwächste oben"]
         if self.named_only:
             flags.append("nur benannte")
-        if self.frozen:
-            flags.append("EINGEFROREN")
-        info.update(
-            f"{len(devices)} Geräte in Reichweite"
-            + (f"  ·  {', '.join(flags)}" if flags else "")
-            + "  ·  Enter/o = orten"
-        )
-        if self.frozen:
-            return
+        if self.hidden:
+            flags.append(f"{len(self.hidden)} Namen ausgeblendet")
+        if self.service.paused:
+            flags.append("[b]⏸ PAUSE[/b]")
+        info.update(f"{len(devices)} Geräte  ·  " + "  ·  ".join(flags))
 
         table = self.query_one(DataTable)
         selected = self._selected_address()
         table.clear()
         for d in devices:
             table.add_row(
-                signal_bar(d.rssi),
-                f"{d.rssi:.0f}",
-                fmt_dist(d.distance_m()),
-                d.label,
-                d.address,
-                d.vendor or "–",
-                f"{d.age:.0f}s",
-                key=d.address,
+                signal_bar(d.rssi), f"{d.rssi:.0f}", fmt_dist(d.distance_m()),
+                security_symbol(d), d.label, d.info.get("category") or "–",
+                d.vendor or "–", d.address, f"{d.age:.0f}s", key=d.address,
             )
         if selected and selected in self.service.devices:
             try:
@@ -109,15 +144,66 @@ class ScannerScreen(Screen):
         self._open_locator(self._selected_address())
 
     def _open_locator(self, address: str | None) -> None:
-        if address:
-            self.app.push_screen(LocatorScreen(self.service, address))
+        if not address:
+            return
+        screen = LocatorScreen(self.service.devices, address, "BLUETOOTH", details=security_text)
+        self.app.push_screen(screen)
+        track = self.service.devices.get(address)
+
+        async def oui() -> None:
+            screen.extra = "Hersteller wird ermittelt …"
+            text = await lookup_oui(address, track.info.get("addr_type") if track else None)
+            screen.extra = f"OUI: {text}"
+
+        self.run_worker(oui(), group="oui")
+
+    def action_probe(self) -> None:
+        address = self._selected_address()
+        if not address:
+            return
+        track = self.service.devices.get(address)
+        name = track.label if track else address
+
+        def go(ok: bool | None) -> None:
+            if ok:
+                self.app.push_screen(ProbeScreen(self.service, address, name))
+
+        self.app.push_screen(
+            ConfirmScreen(
+                f"[b]Sicherheits-Test für {name}[/b]\n\n"
+                "Verbindet sich mit dem Gerät, liest alle offenen Attribute aus und "
+                "versucht ein Pairing (wird danach wieder entfernt).\n"
+                "Nur bei [b]eigenen[/b] Geräten durchführen. Starten?"
+            ),
+            go,
+        )
+
+    async def action_toggle_pause(self) -> None:
+        if self.service.paused:
+            await self.service.resume()
+        else:
+            await self.service.pause()
+        self.refresh_table()
+
+    def action_hide(self) -> None:
+        address = self._selected_address()
+        track = self.service.devices.get(address) if address else None
+        if track and track.name:
+            self.hidden.add(track.name)
+            self.notify(f"„{track.name}“ ausgeblendet (H = alle wieder einblenden)")
+            self.refresh_table()
+
+    def action_unhide(self) -> None:
+        self.hidden.clear()
+        self.refresh_table()
+
+    def action_toggle_sort(self) -> None:
+        self.order.descending = not self.order.descending
+        self.order.force()
+        self.refresh_table()
 
     def action_toggle_named(self) -> None:
         self.named_only = not self.named_only
-        self.refresh_table()
-
-    def action_toggle_freeze(self) -> None:
-        self.frozen = not self.frozen
         self.refresh_table()
 
     def action_clear(self) -> None:
@@ -125,82 +211,104 @@ class ScannerScreen(Screen):
         self.refresh_table()
 
 
-class LocatorScreen(Screen):
-    BINDINGS = [
-        Binding("escape", "app.pop_screen", "Zurück"),
-        Binding("b", "toggle_beep", "Piepser"),
-        Binding("r", "reset_peak", "Bestwert neu"),
-    ]
+class ProbeScreen(Screen):
+    BINDINGS = [Binding("escape", "app.pop_screen", "Zurück")]
 
-    def __init__(self, service: ScanService, address: str) -> None:
+    def __init__(self, service: ScanService, address: str, name: str) -> None:
         super().__init__()
         self.service = service
         self.address = address
-        self.beep = False
-        self._last_beep = 0.0
-        self._peak: tuple[float, float] | None = None  # (rssi, zeitpunkt)
+        self.name_ = name
+        self.result: dict | None = None
 
     def compose(self) -> ComposeResult:
-        yield Static("ORTUNG", classes="title")
-        yield Static(id="target", classes="status")
-        yield Digits("---", id="big")
-        yield Static(id="meter")
-        yield Static(id="trend")
-        yield Sparkline([], id="spark", summary_function=max)
-        yield Static(id="peak", classes="status")
+        yield Static("SICHERHEITS-TEST", classes="title")
+        yield Static(f"{self.name_}  {self.address}", classes="status")
+        yield Static("» Verbinde …", id="summary", classes="panel")
+        yield DataTable(id="attrs", cursor_type="row")
+        yield Static("Enter = Attribut im Detail", classes="status")
         yield Footer()
 
     def on_mount(self) -> None:
-        self.set_interval(0.25, self.tick)
-        self.tick()
+        self.query_one(DataTable).display = False
+        self.run_worker(self._run(), exclusive=True)
 
-    def tick(self) -> None:
-        dev = self.service.devices.get(self.address)
-        target = self.query_one("#target", Static)
-        if dev is None:
-            target.update(f"{self.address} – noch kein Signal")
+    def _progress(self, phase: str) -> None:
+        self.query_one("#summary", Static).update(f"» {phase}\n(Scan pausiert …)")
+
+    async def _run(self) -> None:
+        res = await self.service.probe(self.address, self._progress)
+        self.result = res
+        summary = self.query_one("#summary", Static)
+        if res["error"] or not res["connected"]:
+            summary.update(
+                f"[b]Verbindung nicht möglich:[/b] {res['error'] or 'keine Verbindung'}\n"
+                "(außer Reichweite, schläft oder lehnt ab)"
+            )
+            self.app.sound.play("alert")
             return
 
-        target.update(f"[b]{dev.label}[/b]  {dev.address}  {dev.vendor}")
-        self.query_one("#big", Digits).update(f"{dev.rssi:.0f}")
-        self.query_one("#meter", Static).update(
-            f"{signal_bar(dev.rssi, 40)}  ~{fmt_dist(dev.distance_m())}"
-        )
-
-        trend = self.query_one("#trend", Static)
-        if dev.age > 5:
-            trend.update(f"[b yellow]SIGNAL VERLOREN seit {dev.age:.0f} s[/]")
+        if res["readable_without_auth"]:
+            verdict = "[b red]⚠ UNSICHER – Daten ohne Authentifizierung lesbar[/]"
+        elif res["pairing"].startswith("ohne Rückfrage"):
+            verdict = "[b yellow]⚠ SCHWACH – Pairing ohne Bestätigung möglich[/]"
         else:
-            delta = dev.trend(3.0)
-            if delta > 2:
-                trend.update(f"[b green]▲ WÄRMER[/]  (+{delta:.0f} dB in 3 s)")
-            elif delta < -2:
-                trend.update(f"[b red]▼ KÄLTER[/]  ({delta:.0f} dB in 3 s)")
+            verdict = "[b green]✓ Verbindung verlangt Authentifizierung[/]"
+        ident = " · ".join(f"{k}: {v}" for k, v in res["info"].items())
+        summary.update(
+            f"{verdict}\n"
+            f"Pairing: {res['pairing']}  ·  {res['services']} Dienste "
+            f"({res['custom_services']} herstellerspez.)  ·  {len(res['attributes'])} Attribute"
+            + (f"\n{ident}" if ident else "")
+        )
+        self.app.sound.play("alert" if res["readable_without_auth"] else "lock")
+
+        table = self.query_one(DataTable)
+        table.add_columns("Nr", "Dienst", "Merkmal", "Zugriff", "Wert / Status")
+        for a in res["attributes"]:
+            if a["status"] != "ok":
+                val = a["status"]
+            elif a["uuid"] == "2a19" and a["value"]:
+                val = f"{a['value'][0]} %"
             else:
-                trend.update("■ GLEICH")
+                val = format_value(a["value"])
+            table.add_row(f"A{a['n']}", a["service"], a["name"], a["flags"] or "–", val,
+                          key=str(a["n"]))
+        table.display = True
+        table.focus()
 
-        self.query_one("#spark", Sparkline).data = [v + 100 for _, v in list(dev.history)[-80:]]
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        if not self.result:
+            return
+        n = int(event.row_key.value)
+        attr = next((a for a in self.result["attributes"] if a["n"] == n), None)
+        if attr:
+            self.app.push_screen(AttributeScreen(attr))
 
-        now = time.monotonic()
-        if dev.age <= 5 and (self._peak is None or dev.rssi > self._peak[0]):
-            self._peak = (dev.rssi, now)
-        if self._peak:
-            self.query_one("#peak", Static).update(
-                f"Bestwert: {self._peak[0]:.0f} dBm (vor {now - self._peak[1]:.0f} s)"
-                f"  ·  Piepser {'AN' if self.beep else 'aus'}"
+
+class AttributeScreen(ModalScreen):
+    BINDINGS = [Binding("escape,enter", "app.pop_screen", "Zurück")]
+
+    def __init__(self, attr: dict) -> None:
+        super().__init__()
+        self.attr = attr
+
+    def compose(self) -> ComposeResult:
+        a = self.attr
+        raw = a.get("value")
+        if a["status"] != "ok":
+            value = f"Kein Wert ({a['status']})"
+        elif not raw:
+            value = "Wert ist leer"
+        else:
+            txt = format_value(raw)
+            hexstr = raw.hex(" ")
+            value = f"Text: {txt if txt != hexstr else '–'}\nHex:  {hexstr}"
+        with Vertical(classes="dialog"):
+            yield Static(f"[b]ATTRIBUT A{a['n']}[/b]\n")
+            yield Static(
+                f"Dienst:   {a['service']}\nMerkmal:  {a['name']}\nUUID:     {a['uuid']}\n"
+                f"Zugriff:  {a['flags'] or '–'}  (R lesen · W schreiben · N/I Mitteilung)\n"
+                f"Status:   {a['status']}\n\n{value}"
             )
-
-        if self.beep and dev.age <= 5:
-            # Geigerzähler: je stärker, desto schneller (2 s … 0,15 s)
-            frac = max(0.0, min(1.0, (dev.rssi + 100) / 60))
-            if now - self._last_beep >= 2.0 - frac * 1.85:
-                self._last_beep = now
-                self.app.bell()
-
-    def action_toggle_beep(self) -> None:
-        self.beep = not self.beep
-        self.tick()
-
-    def action_reset_peak(self) -> None:
-        self._peak = None
-        self.tick()
+            yield Static("Esc = zurück", classes="status")

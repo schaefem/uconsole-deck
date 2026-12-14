@@ -12,6 +12,7 @@ from textual.widgets import Footer, Label, ListItem, ListView, Static
 from . import __version__
 from .hw import battery_percent
 from .modules import DeckModule, discover
+from .sound import Sound
 
 ORANGE = "#FF8C1A"
 
@@ -43,6 +44,13 @@ DataTable > .datatable--cursor {{ background: {ORANGE}; color: #000000; }}
 #spark > .sparkline--min-color {{ color: #5A3508; }}
 
 Footer {{ background: #1A0E00; }}
+
+ModalScreen {{ align: center middle; background: #000000 70%; }}
+.dialog {{
+    width: 70; height: auto; padding: 1 2;
+    border: thick {ORANGE}; background: #0A0500;
+}}
+#attrs {{ height: 1fr; }}
 """
 
 
@@ -128,6 +136,7 @@ class DeckApp(App):
         self.modules = discover()
         self.restart_requested = False
         self.update_available = False
+        self.sound = Sound(self)
 
     def get_default_screen(self) -> Screen:
         return LauncherScreen()

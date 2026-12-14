@@ -1,7 +1,15 @@
 # uConsole Deck
 
 Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole.
-Erstes Modul: **Bluetooth-Scanner** mit Ortung per Signalstärke (heiß/kalt).
+
+| Modul | Funktion |
+|-------|----------|
+| **BT**  Bluetooth-Scanner | BLE-Geräte mit Typ, Hersteller, Adress-Art (◆ fest / ◇ zufällig / ✓ gekoppelt); Ortung mit Sonar-Ton; OUI-Abfrage; Sicherheits-Test (GATT-Attribute, Pairing) |
+| **WLN** WLAN-Scanner | Netze mit Band, Kanal, Verschlüsselung (○ offen / ◐ WEP / ● WPA); Access Points orten |
+| **SUB** Sub-GHz | Flipper Zero per USB: Band-Hopping 315/433/868/915 MHz, empfangene Signale sammeln (nur Empfang) |
+| **SYS** System | Akku, Adapter, Funkchip-Check (CC1101/nRF24 am All-In-One-Board), Update |
+
+Geplant: GPS, SDR.
 
 ## Installation (auf der uConsole)
 
@@ -31,9 +39,11 @@ die Gruppe `bluetooth` (`sudo usermod -aG bluetooth $USER`, danach neu anmelden)
 | Ansicht   | Tasten |
 |-----------|--------|
 | Startmenü | ↑/↓ wählen, Enter öffnen, F5 Hardware neu prüfen, q beenden |
-| System    | p auf Updates prüfen, u Update installieren, r Deck neu starten, Esc zurück |
-| Scanner   | Enter/o orten, n nur benannte, Leertaste einfrieren, c leeren, Esc zurück |
-| Ortung    | b Piepser (Geigerzähler), r Bestwert zurücksetzen, Esc zurück |
+| System    | p auf Updates prüfen, u Update installieren, r Deck neu starten, f Funkchip prüfen |
+| BT-Scanner | Enter/o orten, t Sicherheits-Test, Leertaste Pause, h/H Namen aus-/einblenden, s Sortierung, n nur benannte, c leeren |
+| WLAN      | Enter/o orten, +/− Scan-Intervall, Leertaste Pause, s Sortierung, u sofort scannen |
+| Sub-GHz   | Leertaste Pause, c leeren |
+| Ortung    | m Ton an/aus, r Bestwert zurücksetzen, Esc zurück |
 
 ## Eigenes Modul hinzufügen
 
@@ -53,3 +63,10 @@ class MeinModul(DeckModule):
 
 Eingebaute Module trägt man in `deck/modules/__init__.py` ein. Externe Pakete
 melden sich über den Entry Point `uconsole_deck.modules` an.
+
+## Hinweise
+
+- **WLAN** nutzt `nmcli` (ohne Root). Fehlt NetworkManager, wird `iw` verwendet – das braucht Root.
+- **Ton** wird synthetisiert und über `aplay` (Paket `alsa-utils`) ausgegeben; ohne `aplay` piept nur die Terminal-Glocke.
+- **Sicherheits-Test** verbindet sich aktiv mit dem Gerät und versucht ein Pairing (danach wieder entfernt) – nur mit eigenen Geräten verwenden.
+- **Funkchip-Check** auch im Terminal: `deck --detect-radio`

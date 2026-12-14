@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+from textual.app import ComposeResult
+from textual.binding import Binding
+from textual.screen import Screen
+from textual.widgets import DataTable, Footer, Static
+
+from ...locator import LocatorScreen, fmt_dist, signal_bar
+from ...tracking import StableOrder, Track
+from .service import WifiService
+
+SYMBOL = {"offen": "○", "wep": "◐", "wpa": "●"}
+
+
+def security_text(t: Track) -> str:
+    auth = t.info.get("auth")
+    band = f"{t.info.get('band', '?')} · Kanal {t.info.get('channel', '?')}"
+    if auth == "offen":
+        return f"[b red]○ OFFEN – UNVERSCHLÜSSELT[/]  ·  {band}"
+    if auth == "wep":
+        return f"[b yellow]◐ WEP – VERALTET/UNSICHER[/]  ·  {band}"
+    return f"● {t.info.get('security', 'WPA')}  ·  {band}"
+
+
+class WifiScreen(Screen):
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Zurück"),
+        Binding("o", "locate", "Orten"),
+        Binding("space", "toggle_pause", "Pause"),
+        Binding("plus", "faster", "Scan +"),
+        Binding("minus", "slower", "Scan −"),
+        Binding("s", "toggle_sort", "Sortierung", show=False),
+        Binding("u", "rescan", "Jetzt scannen", show=False),
+    ]
+
+    def __init__(self, service: WifiService) -> None:
+        super().__init__()
+        self.service = service
+        self.order = StableOrder(4.0)
+
+    def compose(self) -> ComposeResult:
+        yield Static("WLAN-SCANNER", classes="title")
+        yield Static("Starte Scan …", id="scaninfo", classes="status")
+        yield DataTable(id="nets", cursor_type="row")
+        yield Static("○ offen  ◐ WEP  ● WPA  ·  Enter/o orten · +/− Scan-Intervall · "
+                     "Leertaste Pause · s Sortierung · u sofort scannen", classes="status")
+        yield Footer()
+
+    async def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns("Signal", "dBm", "~Dist", " ", "SSID", "Band", "Kanal", "BSSID", "Sicherheit")
+        await self.service.start()
+        self.set_interval(1.0, self.refresh_table)
+        table.focus()
+
+    async def on_unmount(self) -> None:
+        await self.service.stop()
+
+    def on_screen_resume(self) -> None:
+        self.service.fast = False
+
+    def refresh_table(self) -> None:
+        svc = self.service
+        info = self.query_one("#scaninfo", Static)
+        nets = self.order.apply(svc.visible())
+        state = "[b]⏸ PAUSE[/b]" if svc.paused else f"▶ alle {svc.effective_interval:.0f} s"
+        msg = f"{len(nets)} Netze  ·  {state}  ·  Quelle: {svc.backend or '…'}"
+        if svc.error:
+            msg += f"  ·  [b red]Fehler:[/] {svc.error}"
+        info.update(msg)
+
+        table = self.query_one(DataTable)
+        selected = self._selected()
+        table.clear()
+        for t in nets:
+            table.add_row(
+                signal_bar(t.rssi), f"{t.rssi:.0f}", fmt_dist(t.distance_m()),
+                SYMBOL.get(t.info.get("auth"), " "), t.label, t.info.get("band", "?"),
+                str(t.info.get("channel", "?")), t.address, t.info.get("security", ""),
+                key=t.address,
+            )
+        if selected and selected in svc.devices:
+            try:
+                table.move_cursor(row=table.get_row_index(selected), animate=False)
+            except Exception:
+                pass
+
+    def _selected(self) -> str | None:
+        table = self.query_one(DataTable)
+        if table.row_count == 0:
+            return None
+        try:
+            return table.coordinate_to_cell_key(table.cursor_coordinate)[0].value
+        except Exception:
+            return None
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self._locate(event.row_key.value)
+
+    def action_locate(self) -> None:
+        self._locate(self._selected())
+
+    def _locate(self, bssid: str | None) -> None:
+        if not bssid:
+            return
+        self.service.fast = True
+        self.app.push_screen(
+            LocatorScreen(self.service.devices, bssid, "WLAN", stale_after=20,
+                          trend_window=10, details=security_text)
+        )
+
+    def action_toggle_pause(self) -> None:
+        self.service.paused = not self.service.paused
+        self.refresh_table()
+
+    def action_faster(self) -> None:
+        self.service.interval = max(3.0, self.service.interval - 3)
+        self.refresh_table()
+
+    def action_slower(self) -> None:
+        self.service.interval = min(60.0, self.service.interval + 3)
+        self.refresh_table()
+
+    def action_toggle_sort(self) -> None:
+        self.order.descending = not self.order.descending
+        self.order.force()
+        self.refresh_table()
+
+    def action_rescan(self) -> None:
+        self.run_worker(self.service.scan_once(), group="rescan")
