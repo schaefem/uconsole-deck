@@ -11,6 +11,7 @@ from textual.widgets import Label, ListItem, ListView, Static
 
 from . import __version__
 from .hw import battery_percent
+from .logbook import DB_PATH, Logbook
 from .modules import DeckModule, discover
 from .ui import MenuScreen, TitleBar, menu_entries
 
@@ -42,7 +43,10 @@ DataTable > .datatable--cursor {{ background: {ORANGE}; color: #000000; }}
 
 #big {{ width: 100%; text-align: center; color: {ORANGE}; margin: 1 0 0 0; }}
 #meter, #trend {{ height: 1; width: 100%; content-align: center middle; }}
-#spark {{ height: 5; margin: 1 2; }}
+#spark, #lsspark {{ height: 5; margin: 1 2; }}
+#lsspark > .sparkline--max-color {{ color: {ORANGE}; }}
+#lsspark > .sparkline--min-color {{ color: #5A3508; }}
+#spectrum {{ height: 10; margin: 1 0 0 0; }}
 #spark > .sparkline--max-color {{ color: {ORANGE}; }}
 #spark > .sparkline--min-color {{ color: #5A3508; }}
 
@@ -151,6 +155,19 @@ class DeckApp(App):
         self.modules = discover()
         self.restart_requested = False
         self.update_available = False
+        try:
+            self.logbook = Logbook(None if demo else DB_PATH)
+        except Exception:  # z. B. Datei gesperrt – dann eben nur im Speicher
+            self.logbook = Logbook(None)
+
+    def on_mount(self) -> None:
+        self.set_interval(5, self.logbook.flush)
+
+    def on_unmount(self) -> None:
+        try:
+            self.logbook.flush()
+        except Exception:
+            pass
 
     def get_default_screen(self) -> Screen:
         return LauncherScreen()

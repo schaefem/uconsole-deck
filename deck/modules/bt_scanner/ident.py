@@ -110,3 +110,41 @@ def format_value(raw: bytes | None, full: bool = False) -> str:
         pass
     hexstr = raw.hex(" ")
     return hexstr if full or len(hexstr) <= 24 else hexstr[:23] + "…"
+
+
+# ── Tracker (AirTag & Co.) ──
+
+def _uuid16(u) -> str:
+    s = str(u).lower()
+    return s[4:8] if s.endswith(GATT_BASE) else s
+
+
+def tracker_type(manufacturer_data: dict, service_data: dict | None,
+                 service_uuids: list | None) -> tuple[str, bool | None] | None:
+    """→ (Typ, getrennt_vom_Besitzer) oder None.
+
+    getrennt_vom_Besitzer: True = typischer Zustand, wenn ein fremder Tracker
+    jemandem untergeschoben wurde; False = Besitzer ist in der Nähe; None = unbekannt.
+    """
+    apple = manufacturer_data.get(0x004C)
+    if apple and len(apple) >= 2 and apple[0] == 0x12:  # Apple "Offline Finding" (Find My)
+        return "AirTag/Find My", apple[1] >= 0x19
+    sdata = {_uuid16(k): v for k, v in (service_data or {}).items()}
+    if "fd5a" in sdata:
+        return "Samsung SmartTag", None
+    if "feaa" in sdata and sdata["feaa"] and sdata["feaa"][0] in (0x40, 0x41):
+        return "Google Find My", sdata["feaa"][0] == 0x41
+    uuids = {_uuid16(u) for u in (service_uuids or [])} | set(sdata)
+    if uuids & {"feed", "feec"}:
+        return "Tile", None
+    return None
+
+
+def fingerprint(manufacturer_data: dict, service_uuids: list | None, name: str,
+                tx_power) -> tuple | None:
+    """Merkmale, die beim Adresswechsel (MAC-Rotation) meist gleich bleiben."""
+    mfr = tuple(sorted((mid, len(d), d[0] if d else -1) for mid, d in manufacturer_data.items()))
+    uuids = tuple(sorted(_uuid16(u) for u in (service_uuids or [])))
+    if not mfr and not uuids and not name:
+        return None  # zu wenig Merkmale – nicht zusammenführen
+    return mfr, uuids, name or "", tx_power

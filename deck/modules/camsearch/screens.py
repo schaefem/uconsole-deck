@@ -6,6 +6,7 @@ from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
 from ...locator import LocatorScreen, fmt_dist, signal_bar
+from ...logbook_ui import edit_note, toggle_favorite
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
@@ -125,6 +126,8 @@ class CamStationsScreen(Screen):
         Binding("o", "locate", "Orten"),
         Binding("space", "toggle_pause", "Pause"),
         Binding("s", "toggle_sort", "Sortierung"),
+        Binding("N", "note", "Notiz"),
+        Binding("asterisk", "favorite", "Favorit"),
     ]
 
     def __init__(self, cam: CamService, bssid: str, ssid: str, channel: int) -> None:
@@ -168,10 +171,16 @@ class CamStationsScreen(Screen):
         table = self.query_one(DataTable)
         sel = self._selected()
         table.clear()
+        lb = self.app.logbook
         for t in devs:
             i = t.info
+            if t.age < 3:
+                lb.see("station", t.address, "", t.vendor, t.rssi, i.get("suspect"))
+                if i.get("suspect") and not i.get("_logged"):
+                    i["_logged"] = True
+                    lb.event("station", t.address, f"Kamera-Verdacht in {self.ssid}: {i['suspect']}")
             table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.vendor or "–",
-                          t.address, f"{i.get('up_kbit', 0):.0f}", f"{i.get('down_kbit', 0):.0f}",
+                          lb.decorate("station", t.address, t.address), f"{i.get('up_kbit', 0):.0f}", f"{i.get('down_kbit', 0):.0f}",
                           fmt_bytes(i.get("up", 0) + i.get("down", 0)), f"{t.age:.0f}s",
                           key=t.address)
         if sel and sel in cam.devices:
@@ -199,6 +208,13 @@ class CamStationsScreen(Screen):
         if mac:
             self.app.push_screen(LocatorScreen(self.cam.devices, mac, "WLAN-GERÄT",
                                                stale_after=10, trend_window=4, details=details))
+
+    def action_note(self) -> None:
+        edit_note(self, "station", self._selected())
+
+    def action_favorite(self) -> None:
+        toggle_favorite(self, "station", self._selected())
+        self.refresh_table()
 
     def action_toggle_pause(self) -> None:
         self.cam.paused = not self.cam.paused

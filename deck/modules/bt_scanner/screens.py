@@ -14,6 +14,7 @@ from ...ui import TitleBar
 from rich.text import Text
 
 from ... import vendors
+from ...logbook_ui import edit_note, toggle_favorite
 from .ident import format_value
 from .service import ScanService
 
@@ -32,7 +33,19 @@ def security_symbol(t: Track) -> str:
 CAM_STYLE = "bold #000000 on #FF4040"
 
 
+def log_kind(t: Track | None) -> str:
+    return "tracker" if t is not None and t.info.get("tracker") else "ble"
+
+
+def display_name(t: Track) -> str:
+    if not t.name and t.info.get("tracker"):
+        return f"[{t.info['tracker']}]"
+    return t.label
+
+
 def cam_cell(t: Track) -> Text:
+    if t.info.get("tracker") and t.info.get("tracker_away") is not False:
+        return Text("TRK", style=CAM_STYLE)
     return Text("CAM", style=CAM_STYLE) if t.info.get("suspect") else Text("")
 
 
@@ -48,6 +61,12 @@ def security_text(t: Track) -> str:
         parts.append(f"OUI: {t.info['oui']}")
     if t.info.get("suspect"):
         parts.append(f"[{CAM_STYLE}] CAM? [/] {t.info['suspect']}")
+    if t.info.get("tracker"):
+        away = t.info.get("tracker_away")
+        state = " – getrennt vom Besitzer" if away else " – Besitzer in der Nähe" if away is False else ""
+        parts.append(f"[{CAM_STYLE}] TRK [/] {t.info['tracker']}{state}")
+    if len(t.info.get("macs", ())) > 1:
+        parts.append(f"↻ {len(t.info['macs'])} Adressen (aktuell {t.info.get('mac_now')})")
     return "  ·  ".join(parts)
 
 
@@ -72,7 +91,8 @@ class ConfirmScreen(ModalScreen[bool]):
 
 class ScannerScreen(Screen):
     LEGEND = ("✓ gekoppelt   ◆ feste Adresse (identifizierbar)   ◇ Zufallsadresse\n"
-              "CAM = Hersteller/Name typisch für (versteckte) Kameras")
+              "CAM = typisch für (versteckte) Kameras  ·  TRK = Tracker (AirTag & Co.)\n"
+              "↻n = Gerät hat n-mal die Adresse gewechselt und wurde wiedererkannt")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "locate", "Orten"),
@@ -83,6 +103,8 @@ class ScannerScreen(Screen):
         Binding("s", "toggle_sort", "Sortierung"),
         Binding("n", "toggle_named", "Nur benannte"),
         Binding("c", "clear", "Leeren"),
+        Binding("N", "note", "Notiz"),
+        Binding("asterisk", "favorite", "Favorit"),
     ]
 
     def __init__(self, service: ScanService) -> None:
@@ -127,10 +149,19 @@ class ScannerScreen(Screen):
         table = self.query_one(DataTable)
         selected = self._selected_address()
         table.clear()
+        lb = self.app.logbook
         for d in devices:
+            vendor = d.vendor or vendors.short(d.info.get("oui", ""))
+            if d.age < 2:
+                sus = d.info.get("suspect") or (
+                    "Tracker getrennt vom Besitzer" if d.info.get("tracker_away") else "")
+                lb.see(log_kind(d), d.address, d.name or d.info.get("tracker", ""), vendor, d.rssi, sus)
             table.add_row(
                 signal_bar(d.rssi), f"{d.rssi:.0f}", fmt_dist(d.distance_m()),
-                security_symbol(d), cam_cell(d), d.label, d.info.get("category") or "–",
+                security_symbol(d), cam_cell(d),
+                lb.decorate(log_kind(d), d.address, display_name(d))
+                + (f" ↻{len(d.info['macs'])}" if len(d.info.get("macs", ())) > 1 else ""),
+                d.info.get("tracker") or d.info.get("category") or "–",
                 d.vendor or vendors.short(d.info.get("oui", "")) or "–", d.address,
                 f"{d.age:.0f}s", key=d.address,
             )
@@ -206,6 +237,17 @@ class ScannerScreen(Screen):
     def action_toggle_sort(self) -> None:
         self.order.descending = not self.order.descending
         self.order.force()
+        self.refresh_table()
+
+    def action_note(self) -> None:
+        addr = self._selected_address()
+        t = self.service.devices.get(addr) if addr else None
+        edit_note(self, log_kind(t), addr, display_name(t) if t else "")
+
+    def action_favorite(self) -> None:
+        addr = self._selected_address()
+        t = self.service.devices.get(addr) if addr else None
+        toggle_favorite(self, log_kind(t), addr, display_name(t) if t else "")
         self.refresh_table()
 
     def action_toggle_named(self) -> None:

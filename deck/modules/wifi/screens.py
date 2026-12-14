@@ -7,6 +7,7 @@ from textual.widgets import DataTable, Static
 
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
+from ...logbook_ui import edit_note, toggle_favorite
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
 from .service import WifiService
@@ -41,6 +42,8 @@ class WifiScreen(Screen):
         Binding("minus", "slower", "Scan −"),
         Binding("s", "toggle_sort", "Sortierung"),
         Binding("u", "rescan", "Jetzt scannen"),
+        Binding("N", "note", "Notiz"),
+        Binding("asterisk", "favorite", "Favorit"),
     ]
 
     def __init__(self, service: WifiService) -> None:
@@ -80,10 +83,13 @@ class WifiScreen(Screen):
         table = self.query_one(DataTable)
         selected = self._selected()
         table.clear()
+        lb = self.app.logbook
         for t in nets:
+            if t.age < 15:
+                lb.see("wifi", t.address, t.name, t.vendor, t.rssi, t.info.get("suspect"))
             table.add_row(
                 signal_bar(t.rssi), f"{t.rssi:.0f}", fmt_dist(t.distance_m()),
-                SYMBOL.get(t.info.get("auth"), " "), cam_cell(t), t.label, t.info.get("band", "?"),
+                SYMBOL.get(t.info.get("auth"), " "), cam_cell(t), lb.decorate("wifi", t.address, t.label), t.info.get("band", "?"),
                 str(t.info.get("channel", "?")), t.vendor or "–", t.address, t.info.get("security", ""),
                 key=t.address,
             )
@@ -116,6 +122,17 @@ class WifiScreen(Screen):
             LocatorScreen(self.service.devices, bssid, "WLAN", stale_after=20,
                           trend_window=10, details=security_text)
         )
+
+    def action_note(self) -> None:
+        b = self._selected()
+        t = self.service.devices.get(b) if b else None
+        edit_note(self, "wifi", b, t.label if t else "")
+
+    def action_favorite(self) -> None:
+        b = self._selected()
+        t = self.service.devices.get(b) if b else None
+        toggle_favorite(self, "wifi", b, t.label if t else "")
+        self.refresh_table()
 
     def action_toggle_pause(self) -> None:
         self.service.paused = not self.service.paused

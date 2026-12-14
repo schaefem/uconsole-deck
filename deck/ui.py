@@ -25,6 +25,7 @@ ICONS: dict[str, tuple[str, ...]] = {
     "faster":         ("           ", " ██▄  ██▄  ", " ████▄████▄", " ██▀  ██▀  "),
     "slower":         ("           ", "  ▄██  ▄██ ", "▄████▄████ ", "  ▀██  ▀██ "),
     "rescan":         ("  ╭─────▶  ", "  │     │  ", "  │     │  ", "  ◀─────╯  "),
+    "recheck":        ("  ╭─────▶  ", "  │ ✓   │  ", "  │     │  ", "  ◀─────╯  "),
     "reload":         ("  ╭─────▶  ", "  │     │  ", "  │     │  ", "  ◀─────╯  "),
     "update":         ("    ███    ", "    ███    ", "  ▀█████▀  ", " ▄▄▄▀█▀▄▄▄ "),
     "check":          ("  ▄▀▀▀▄    ", "  █ ? █    ", "  ▀▄▄▄▀▄   ", "       ▀▄  "),
@@ -32,6 +33,20 @@ ICONS: dict[str, tuple[str, ...]] = {
     "radio":          ("  ╷╷╷╷╷╷   ", " ┌┴┴┴┴┴┴┐  ", " ┤ ▓▓▓▓ ├  ", " └┬┬┬┬┬┬┘  "),
     "choose":         ("  ▄▄▄▄▄▄▄  ", " █ ((·)) █ ", "  ▀▀▀█▀▀▀  ", "     ▀     "),
     "back":           ("    ▄█     ", "  ▄████████", "  ▀████████", "    ▀█     "),
+    "note":           (" ┌──────┐  ", " │ ✎ ── │  ", " │ ──── │  ", " └──────┘  "),
+    "favorite":       ("     ▲     ", " ▀▀███▀▀   ", "  ▄█▀█▄    ", "  ▀   ▀    "),
+    "next_filter":    (" ▀▀▀▀▀▀▀▀▀ ", "  ▀▀▀▀▀▀▀  ", "    ▀▀▀    ", "     █     "),
+    "search":         ("  ▄▀▀▀▄    ", "  █   █    ", "  ▀▄▄▄▀▄   ", "       ▀▄  "),
+    "toggle_view":    (" ┌───────┐ ", " │ 12:00 │ ", " │ ───── │ ", " └───────┘ "),
+    "export":         (" ┌──────┐  ", " │ CSV  ├─▶", " │      │  ", " └──────┘  "),
+    "delete":         ("  ▄▄▄▄▄▄▄  ", "  █ ╲ ╱ █  ", "  █ ╱ ╲ █  ", "  ▀▀▀▀▀▀▀  "),
+    "longer":         ("  ▄▀▀▀▄    ", " █  │  █ + ", " █  └─ █   ", "  ▀▄▄▄▀    "),
+    "shorter":        ("  ▄▀▀▀▄    ", " █  │  █ − ", " █  └─ █   ", "  ▀▄▄▄▀    "),
+    "reset":          ("  ╭─────▶  ", "  │  0  │  ", "  │     │  ", "  ◀─────╯  "),
+    "listen":         ("  ▄▀▀▀▄    ", " █     █   ", " █▌   ▐█ )))", " ▀▀   ▀▀   "),
+    "next_preset":    ("  │ │ │ │  ", " ─┼─┼─┼─┼─ ", "  │ │ │ │  ", " 315 · 868 "),
+    "up":             ("     ▲     ", "    ███    ", "   █████   ", "  +25 kHz  "),
+    "down":           ("  −25 kHz  ", "   █████   ", "    ███    ", "     ▼     "),
     "details":        (" ┌───────┐ ", " │ ▬▬▬▬  │ ", " │ ▬▬▬   │ ", " └───────┘ "),
 }
 FALLBACK = ("  ╭─────╮  ", "  │  ?  │  ", "  │     │  ", "  ╰─────╯  ")
@@ -58,11 +73,27 @@ HELP: dict[str, str] = {
     "restart": "Deck neu starten",
     "radio": "CC1101 / nRF24 am SPI erkennen",
     "details": "Attribut im Detail anzeigen",
+    "note": "eigene Notiz/Name zum Gerät",
+    "listen": "auf dieser Frequenz lauschen und Ausschläge zählen",
+    "next_preset": "433 / 868 / 315 MHz / alle Bänder",
+    "up": "Frequenz um 25 kHz erhöhen",
+    "down": "Frequenz um 25 kHz senken",
+    "longer": "Alarm erst später auslösen",
+    "shorter": "Alarm früher auslösen",
+    "reset": "Zeiten und Alarme zurücksetzen",
+    "recheck": "Raum-Check noch einmal starten",
+    "favorite": "als Favorit markieren (★)",
+    "next_filter": "Alle / Favoriten / Verdächtig / Notizen / Art",
+    "search": "nach Name, Adresse, Hersteller, Notiz suchen",
+    "toggle_view": "zwischen Geräten und Ereignissen wechseln",
+    "export": "als Datei speichern (~/uconsole-deck-export)",
+    "delete": "Eintrag aus dem Logbuch löschen",
     "choose": "Geräte in diesem WLAN anzeigen",
     "back": "eine Ebene zurück",
 }
 
-KEY_NAMES = {"escape": "Esc", "space": "Leer", "plus": "+", "minus": "-", "enter": "Enter"}
+KEY_NAMES = {"escape": "Esc", "space": "Leer", "plus": "+", "minus": "-", "enter": "Enter",
+             "asterisk": "*", "slash": "/"}
 
 
 def key_label(key: str) -> str:
