@@ -126,7 +126,7 @@ class RoomCheckScreen(Screen):
             cam = DemoCamService(None) if demo else CamService(phy)
             seen = {}
             for k, ch in enumerate(CAM_CHANNELS):
-                await cam.start(ch)
+                await cam.start([{"channel": ch, "bssid": ""}])
                 for i in range(CAM_SECONDS):
                     self._step(f"3/3 Geräte in WLANs auf Kanal {ch} … {CAM_SECONDS - i} s",
                                50 + (k * CAM_SECONDS + i) / (len(CAM_CHANNELS) * CAM_SECONDS) * 48)

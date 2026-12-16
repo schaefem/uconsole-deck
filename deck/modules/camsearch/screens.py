@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import time
+
+from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
-from rich.text import Text
-
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...logbook_ui import edit_note, toggle_favorite
-from ...netgroup import RadioPickerScreen, group_networks
+from ...netgroup import group_networks
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
@@ -118,28 +119,36 @@ class CamApScreen(Screen):
         g = self._groups.get(key or "")
         if not g:
             return
-        if len(g["members"]) == 1:
-            self._monitor(g["members"][0])
-        else:
-            self.app.push_screen(RadioPickerScreen(g["ssid"], g["members"], self._monitor))
-
-    def _monitor(self, t: Track) -> None:
-        try:
-            channel = int(t.info.get("channel"))
-        except (TypeError, ValueError):
-            self.notify("Kanal dieser Zelle unbekannt", severity="warning")
+        cells = []
+        for m in g["members"]:
+            try:
+                cells.append({"channel": int(m.info.get("channel")), "bssid": m.address})
+            except (TypeError, ValueError):
+                continue
+        if not cells:
+            self.notify("Kanäle dieses Netzes unbekannt", severity="warning")
             return
-        self.app.push_screen(CamStationsScreen(self.cam, t.address, t.label, channel))
+        self.app.push_screen(CamStationsScreen(self.cam, g["ssid"], cells))
 
     def action_rescan(self) -> None:
         self.run_worker(self.wifi.scan_once(), group="rescan")
 
 
+def fmt_seen(ts: float | None) -> str:
+    if not ts:
+        return "–"
+    lt = time.localtime(ts)
+    today = time.localtime()
+    fmt = "%H:%M:%S" if (lt.tm_year, lt.tm_yday) == (today.tm_year, today.tm_yday) else "%d.%m. %H:%M:%S"
+    return time.strftime(fmt, lt)
+
+
 class CamStationsScreen(Screen):
-    """Schritt 2: alle Geräte im gewählten Netz, sortiert nach Upload."""
+    """Schritt 2: alle Geräte im gewählten Netz; Kanäle werden rotiert."""
 
     LEGEND = ("CAM = Kamera-Hersteller/IoT-Chip oder dauerhafter Upload wie ein Videostream\n"
-              "↑ = Gerät sendet  ·  ↓ = Gerät empfängt  ·  nur Kopfdaten, keine Inhalte")
+              "↑ = Gerät sendet  ·  ↓ = Gerät empfängt  ·  nur Kopfdaten, keine Inhalte\n"
+              "Kanäle werden reihum belauscht; beim Orten wird der Kanal festgehalten.")
     BINDINGS = [
         Binding("escape", "back", "Zurück"),
         Binding("o", "locate", "Orten"),
@@ -149,25 +158,26 @@ class CamStationsScreen(Screen):
         Binding("asterisk", "favorite", "Favorit"),
     ]
 
-    def __init__(self, cam: CamService, bssid: str, ssid: str, channel: int) -> None:
+    def __init__(self, cam: CamService, ssid: str, cells: list[dict]) -> None:
         super().__init__()
         self.cam = cam
-        self.bssid = bssid
         self.ssid = ssid
-        self.channel = channel
+        self.cells = cells
         self.order = StableOrder(3.0)
         self.by_upload = True
 
     def compose(self) -> ComposeResult:
+        chans = ", ".join(str(c["channel"]) for c in self.cells)
         yield TitleBar("KAMERA-SUCHE · GERÄTE IM NETZ")
-        yield Static(f"{self.ssid}  ·  {self.bssid}  ·  Kanal {self.channel}", classes="status")
+        yield Static(f"{self.ssid}  ·  Kanäle {chans}", classes="status")
         yield Static("Starte Mitschnitt …", id="caminfo", classes="status")
         yield DataTable(id="stations", cursor_type="row")
 
     async def on_mount(self) -> None:
         self.query_one(DataTable).add_columns(
-            "Signal", "dBm", "!", "Hersteller", "MAC", "↑ kbit/s", "↓ kbit/s", "Daten", "Zul.")
-        await self.cam.start(self.channel, self.bssid)
+            "Signal", "dBm", "!", "Hersteller", "MAC", "Kanal", "↑ kbit/s", "↓ kbit/s",
+            "Daten", "Gefunden")
+        await self.cam.start(self.cells)
         self.set_interval(1.0, self.refresh_table)
         self.query_one(DataTable).focus()
 
@@ -175,12 +185,23 @@ class CamStationsScreen(Screen):
         await self.cam.stop()
         self.app.pop_screen()
 
+    def on_screen_resume(self) -> None:
+        # zurück von der Ortung → Kanal-Rotation wieder aufnehmen
+        self.cam.unlock()
+
     def refresh_table(self) -> None:
         cam = self.cam
-        key = (lambda t: t.info.get("up_kbit", 0)) if self.by_upload else (lambda t: t.rssi)
+        key = (lambda t: t.info.get("up_peak", 0)) if self.by_upload else (lambda t: t.rssi)
         devs = self.order.apply(cam.visible(), key=key)
         sus = sum(1 for t in devs if t.info.get("suspect"))
-        state = "⏸ PAUSE" if cam.paused else ("● läuft" if cam.running else "○ gestoppt")
+        if cam.paused:
+            state = "⏸ PAUSE"
+        elif cam._locked is not None:
+            state = f"● Kanal {cam.current} (Ortung)"
+        elif cam.rotating:
+            state = f"● rotiert · Kanal {cam.current}"
+        else:
+            state = f"● Kanal {cam.current}"
         msg = (f"{len(devs)} Geräte  ·  {sus} verdächtig  ·  {state}  ·  "
                f"sortiert nach {'Upload' if self.by_upload else 'Signal'}")
         if cam.error:
@@ -199,9 +220,10 @@ class CamStationsScreen(Screen):
                     i["_logged"] = True
                     lb.event("station", t.address, f"Kamera-Verdacht in {self.ssid}: {i['suspect']}")
             table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.vendor or "–",
-                          lb.decorate("station", t.address, t.address), f"{i.get('up_kbit', 0):.0f}", f"{i.get('down_kbit', 0):.0f}",
-                          fmt_bytes(i.get("up", 0) + i.get("down", 0)), f"{t.age:.0f}s",
-                          key=t.address)
+                          lb.decorate("station", t.address, t.address),
+                          str(i.get("channel", "?")), f"{i.get('up_kbit', 0):.0f}",
+                          f"{i.get('down_kbit', 0):.0f}", fmt_bytes(i.get("total", 0)),
+                          fmt_seen(i.get("seen_at")), key=t.address)
         if sel and sel in cam.devices:
             try:
                 table.move_cursor(row=table.get_row_index(sel), animate=False)
@@ -224,9 +246,14 @@ class CamStationsScreen(Screen):
         self._locate(self._selected())
 
     def _locate(self, mac: str | None) -> None:
-        if mac:
-            self.app.push_screen(LocatorScreen(self.cam.devices, mac, "WLAN-GERÄT",
-                                               stale_after=10, trend_window=4, details=details))
+        if not mac:
+            return
+        t = self.cam.devices.get(mac)
+        ch = t.info.get("channel") if t else None
+        if ch:
+            self.cam.lock(int(ch))  # beim Orten fest auf dem Kanal des Geräts bleiben
+        self.app.push_screen(LocatorScreen(self.cam.devices, mac, "WLAN-GERÄT",
+                                           stale_after=10, trend_window=4, details=details))
 
     def action_note(self) -> None:
         edit_note(self, "station", self._selected())
