@@ -1,6 +1,8 @@
 """Offline-Herstellerabfrage per MAC-Präfix (OUI) und Kamera-Verdacht.
 
-Die Datenbank (deck/data/oui.tsv.gz) stammt aus der IEEE-Registry und kommt
+Die Datenbank (deck/data/oui.tsv.gz) stammt aus Wiresharks 'manuf'-Liste
+(dieselbe Quelle wie das Wireshark-OUI-Lookup) und wird um aktuelle
+IEEE-Zuordnungen ergänzt. Sie deckt 24-, 28- und 36-Bit-Blöcke ab und kommt
 ohne Internetzugang aus.
 """
 
