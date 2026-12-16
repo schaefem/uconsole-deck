@@ -48,6 +48,7 @@ ICONS: dict[str, tuple[str, ...]] = {
     "up":             ("     ▲     ", "    ███    ", "   █████   ", "  +25 kHz  "),
     "down":           ("  −25 kHz  ", "   █████   ", "    ███    ", "     ▼     "),
     "test":           (" ┌──────┐  ", " │ •••• │  ", " │ ○━━━ │  ", " └──────┘ ?"),
+    "toggle_band":    ("  2.4 5.0  ", " ┌──┐┌──┐  ", " │▓▓││  │  ", " └──┘└──┘  "),
     "details":        (" ┌───────┐ ", " │ ▬▬▬▬  │ ", " │ ▬▬▬   │ ", " └───────┘ "),
 }
 FALLBACK = ("  ╭─────╮  ", "  │  ?  │  ", "  │     │  ", "  ╰─────╯  ")
@@ -76,6 +77,7 @@ HELP: dict[str, str] = {
     "details": "Attribut im Detail anzeigen",
     "note": "eigene Notiz/Name zum Gerät",
     "test": "Passwortstärke des eigenen WLANs prüfen",
+    "toggle_band": "nur 2,4 GHz oder auch 5 GHz belauschen",
     "listen": "auf dieser Frequenz lauschen und Ausschläge zählen",
     "next_preset": "433 / 868 / 315 MHz / alle Bänder",
     "up": "Frequenz um 25 kHz erhöhen",

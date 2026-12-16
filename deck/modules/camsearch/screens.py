@@ -40,9 +40,12 @@ def details(t: Track) -> str:
 class CamApScreen(Screen):
     """Schritt 1: Netz wählen (Liste kommt vom normalen WLAN-Scan)."""
 
+    LEGEND = ("Standard: nur 2,4 GHz belauschen – dort hängen billige Kameras, und der Stick\n"
+              "muss nicht zwischen den Bändern wechseln (schonender). Mit g auch 5 GHz.")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "choose", "Netz untersuchen"),
+        Binding("g", "toggle_band", "2,4 / 5 GHz"),
         Binding("u", "rescan", "Jetzt scannen"),
     ]
 
@@ -51,6 +54,7 @@ class CamApScreen(Screen):
         self.wifi = wifi
         self.cam = cam
         self.adapter = adapter
+        self.include_5ghz = False
         self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
@@ -78,7 +82,8 @@ class CamApScreen(Screen):
         groups = group_networks(self.wifi.visible())
         self._groups = {g["key"]: g for g in groups}
         reps = self.order.apply([g["best"] for g in groups])
-        info = f"{len(groups)} Netze ({len(self.wifi.devices)} Funkzellen)"
+        band = "2,4 + 5 GHz" if self.include_5ghz else "nur 2,4 GHz"
+        info = f"{len(groups)} Netze ({len(self.wifi.devices)} Funkzellen)  ·  {band}"
         if self.wifi.error:
             info += f"  ·  Fehler: {self.wifi.error}"
         self.query_one("#scaninfo", Static).update(info)
@@ -122,13 +127,21 @@ class CamApScreen(Screen):
         cells = []
         for m in g["members"]:
             try:
-                cells.append({"channel": int(m.info.get("channel")), "bssid": m.address})
+                ch = int(m.info.get("channel"))
             except (TypeError, ValueError):
                 continue
+            cells.append({"channel": ch, "bssid": m.address})
         if not cells:
             self.notify("Kanäle dieses Netzes unbekannt", severity="warning")
             return
+        if not self.include_5ghz:
+            only24 = [c for c in cells if c["channel"] <= 14]
+            cells = only24 or cells  # 5-GHz-only-Netz: dann eben doch 5 GHz
         self.app.push_screen(CamStationsScreen(self.cam, g["ssid"], cells))
+
+    def action_toggle_band(self) -> None:
+        self.include_5ghz = not self.include_5ghz
+        self.refresh_table()
 
     def action_rescan(self) -> None:
         self.run_worker(self.wifi.scan_once(), group="rescan")

@@ -96,7 +96,12 @@ class CamService:
                 self.error = str(exc)
                 await asyncio.sleep(3)  # kein Dauer-Neustart bei Fehler
                 continue
-            await self._read(gen)
+            try:
+                await self._read(gen)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # nie die ganze App mitreißen
+                self.error = str(exc)[:120]
             if self.running and self._gen == gen and not self.paused and not self.error:
                 # Helfer von selbst gestorben → Grund aus stderr holen
                 try:
