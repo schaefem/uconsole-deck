@@ -5,8 +5,11 @@ from textual.binding import Binding
 from textual.screen import Screen
 from textual.widgets import DataTable, Static
 
+from rich.text import Text
+
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...logbook_ui import edit_note, toggle_favorite
+from ...netgroup import RadioPickerScreen, group_networks
 from ...tracking import StableOrder, Track
 from ...ui import TitleBar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
@@ -58,9 +61,11 @@ class CamApScreen(Screen):
                      classes="status")
 
     async def on_mount(self) -> None:
-        self.query_one(DataTable).add_columns("Signal", "dBm", "!", "SSID", "Kanal", "Hersteller", "BSSID")
+        self.query_one(DataTable).add_columns(
+            "Signal", "dBm", "!", "SSID", "Bänder", "Zellen", "Hersteller")
         self.wifi.interval = 8.0
         await self.wifi.start()
+        self._groups: dict[str, dict] = {}
         self.set_interval(1.0, self.refresh_table)
         self.query_one(DataTable).focus()
 
@@ -69,18 +74,26 @@ class CamApScreen(Screen):
         await self.cam.stop()
 
     def refresh_table(self) -> None:
-        nets = self.order.apply(self.wifi.visible())
-        info = f"{len(nets)} Netze"
+        groups = group_networks(self.wifi.visible())
+        self._groups = {g["key"]: g for g in groups}
+        reps = self.order.apply([g["best"] for g in groups])
+        info = f"{len(groups)} Netze ({len(self.wifi.devices)} Funkzellen)"
         if self.wifi.error:
             info += f"  ·  Fehler: {self.wifi.error}"
         self.query_one("#scaninfo", Static).update(info)
         table = self.query_one(DataTable)
         sel = self._selected()
         table.clear()
-        for t in nets:
-            table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.label,
-                          str(t.info.get("channel", "?")), t.vendor or "–", t.address, key=t.address)
-        if sel and sel in self.wifi.devices:
+        for rep in reps:
+            g = self._groups.get(rep.address)
+            if not g:
+                continue
+            mark = Text("CAM", style=CAM_STYLE) if g["suspect"] else Text("")
+            name = Text("‹versteckt›", style="dim") if g["hidden"] else g["ssid"]
+            table.add_row(signal_bar(rep.rssi), f"{rep.rssi:.0f}", mark, name,
+                          "·".join(g["bands"]), str(len(g["members"])),
+                          rep.vendor or "–", key=rep.address)
+        if sel and sel in self._groups:
             try:
                 table.move_cursor(row=table.get_row_index(sel), animate=False)
             except Exception:
@@ -101,14 +114,20 @@ class CamApScreen(Screen):
     def action_choose(self) -> None:
         self._open(self._selected())
 
-    def _open(self, bssid: str | None) -> None:
-        t = self.wifi.devices.get(bssid or "")
-        if not t:
+    def _open(self, key: str | None) -> None:
+        g = self._groups.get(key or "")
+        if not g:
             return
+        if len(g["members"]) == 1:
+            self._monitor(g["members"][0])
+        else:
+            self.app.push_screen(RadioPickerScreen(g["ssid"], g["members"], self._monitor))
+
+    def _monitor(self, t: Track) -> None:
         try:
             channel = int(t.info.get("channel"))
         except (TypeError, ValueError):
-            self.notify("Kanal dieses Netzes unbekannt", severity="warning")
+            self.notify("Kanal dieser Zelle unbekannt", severity="warning")
             return
         self.app.push_screen(CamStationsScreen(self.cam, t.address, t.label, channel))
 
