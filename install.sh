@@ -8,9 +8,18 @@ REPO_URL="${1:?Bitte Repo-URL angeben}"
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
-# Fehler fremder Pakete (z. B. ein kaputtes DKMS-Modul) sollen die Installation nicht abbrechen
-sudo apt-get install -y git bluez python3-venv python3-dev iw foot xterm \
-  || echo "Hinweis: apt meldete einen Fehler (siehe oben) – meist ein anderes Paket. Installation läuft weiter."
+# Nur fehlende Pakete installieren. So fasst das Skript dpkg gar nicht erst an,
+# wenn alles schon da ist – ein anderweitig kaputtes DKMS-Modul (z. B. aic8800)
+# wirft dann auch keinen Fehler mehr.
+need=()
+for pkg in git bluez python3-venv python3-dev iw foot xterm; do
+  dpkg -s "$pkg" >/dev/null 2>&1 || need+=("$pkg")
+done
+if [ ${#need[@]} -gt 0 ]; then
+  echo "Installiere: ${need[*]}"
+  sudo apt-get install -y "${need[@]}" \
+    || echo "Hinweis: apt meldete einen Fehler (siehe oben) – meist ein anderes Paket. Installation läuft weiter."
+fi
 
 # xterm trägt sich sonst als Standard-Terminal ein – LXTerminal wiederherstellen
 if [ -x /usr/bin/lxterminal ]; then
