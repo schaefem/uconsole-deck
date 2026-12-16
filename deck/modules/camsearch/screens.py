@@ -45,6 +45,7 @@ class CamApScreen(Screen):
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "choose", "Netz untersuchen"),
+        Binding("a", "scan_all", "Alle Netze durchsuchen"),
         Binding("u", "rescan", "Jetzt scannen"),
     ]
 
@@ -149,6 +150,9 @@ class CamApScreen(Screen):
     def _monitor(self, ssid: str, cells: list[dict]) -> None:
         self.app.push_screen(CamStationsScreen(self.cam, ssid, cells))
 
+    def action_scan_all(self) -> None:
+        self.app.push_screen(AllScanScreen(self.wifi, self.cam))
+
     def action_rescan(self) -> None:
         self.run_worker(self.wifi.scan_once(), group="rescan")
 
@@ -208,6 +212,172 @@ def fmt_seen(ts: float | None) -> str:
     today = time.localtime()
     fmt = "%H:%M:%S" if (lt.tm_year, lt.tm_yday) == (today.tm_year, today.tm_yday) else "%d.%m. %H:%M:%S"
     return time.strftime(fmt, lt)
+
+
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+BANDS_CYCLE = ["2,4 GHz", "5 GHz", "Beide Bänder"]
+
+
+class AllScanScreen(Screen):
+    """Rundum-Suche: rotiert über ALLE Netze und sammelt deren Geräte."""
+
+    LEGEND = ("Durchsucht alle Netze reihum. Zeit je Kanal mit +/− einstellbar.\n"
+              "Standard 2,4 GHz (dort hängen Kameras). Ergebnis: Geräte mit Netzwerk und Band.")
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Zurück"),
+        Binding("o", "locate", "Orten"),
+        Binding("plus", "longer", "Länger je Netz"),
+        Binding("minus", "shorter", "Kürzer je Netz"),
+        Binding("g", "cycle_band", "Band"),
+        Binding("space", "toggle_pause", "Pause"),
+        Binding("u", "replan", "Netze neu erfassen"),
+    ]
+
+    def __init__(self, wifi: WifiService, cam: CamService) -> None:
+        super().__init__()
+        self.wifi = wifi
+        self.cam = cam
+        self.band = "2,4 GHz"
+        self.dwell = 12.0
+        self.net_by_bssid: dict[str, str] = {}
+        self.order = StableOrder(3.0)
+        self._frame = 0
+
+    def compose(self) -> ComposeResult:
+        yield TitleBar("KAMERA-SUCHE · ALLE NETZE")
+        yield Static(id="allinfo", classes="status")
+        yield DataTable(id="allstations", cursor_type="row")
+
+    async def on_mount(self) -> None:
+        self.query_one(DataTable).add_columns(
+            "Signal", "dBm", "!", "Hersteller", "MAC", "Band", "Netzwerk", "↑ kbit/s",
+            "↓ kbit/s", "Gefunden")
+        self.cam.dwell = self.dwell
+        await self._start()
+        self.set_interval(0.2, self.tick)
+        self.query_one(DataTable).focus()
+
+    async def on_unmount(self) -> None:
+        await self.cam.stop()
+
+    def _plan(self) -> list[dict]:
+        cells = []
+        self.net_by_bssid = {}
+        for t in self.wifi.visible():
+            try:
+                ch = int(t.info.get("channel"))
+            except (TypeError, ValueError):
+                continue
+            if self.band == "2,4 GHz" and ch > 14:
+                continue
+            if self.band == "5 GHz" and ch <= 14:
+                continue
+            cells.append({"channel": ch, "bssid": t.address})
+            self.net_by_bssid[t.address] = t.name or "‹versteckt›"
+        return cells
+
+    async def _start(self) -> None:
+        cells = self._plan()
+        if not cells:
+            self.cam.error = "keine Netze im gewählten Band gefunden"
+            return
+        self.cam.dwell = self.dwell
+        await self.cam.start(cells)
+
+    def tick(self) -> None:
+        self._frame += 1
+        self._update_info()
+        if self._frame % 5 == 0:  # Tabelle 1×/s, Spinner 5×/s
+            self.net_by_bssid.update({t.address: t.name or "‹versteckt›"
+                                      for t in self.wifi.visible()})
+            self._update_table()
+
+    def _update_info(self) -> None:
+        cam = self.cam
+        spin = SPINNER[self._frame % len(SPINNER)]
+        n_chan = len(cam.channels)
+        found = len(cam.devices)
+        sus = sum(1 for t in cam.devices.values() if t.info.get("suspect"))
+        if cam.paused:
+            head = "⏸ PAUSE"
+        elif cam._locked is not None:
+            head = f"{spin} Ortung · Kanal {cam.current}"
+        else:
+            head = f"{spin} durchsucht … Kanal {cam.current} von {n_chan}"
+        info = (f"{head}  ·  Band {self.band}  ·  {self.dwell:.0f}s je Netz  ·  "
+                f"{found} Geräte, {sus} verdächtig")
+        if cam.error:
+            info += f"  ·  [b red]{cam.error}[/]"
+        self.query_one("#allinfo", Static).update(info)
+
+    def _update_table(self) -> None:
+        cam = self.cam
+        devs = self.order.apply(cam.visible(), key=lambda t: t.info.get("up_peak", 0))
+        lb = self.app.logbook
+        table = self.query_one(DataTable)
+        sel = self._selected()
+        table.clear()
+        for t in devs:
+            i = t.info
+            net = self.net_by_bssid.get(i.get("bssid"), "?")
+            band = "2,4 GHz" if (i.get("channel") or 0) <= 14 else "5 GHz"
+            if t.age < 3:
+                lb.see("station", t.address, "", t.vendor, t.rssi, i.get("suspect"))
+            table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.vendor or "–",
+                          lb.decorate("station", t.address, t.address), band, net,
+                          f"{i.get('up_kbit', 0):.0f}", f"{i.get('down_kbit', 0):.0f}",
+                          fmt_seen(i.get("seen_at")), key=t.address)
+        if sel and sel in cam.devices:
+            try:
+                table.move_cursor(row=table.get_row_index(sel), animate=False)
+            except Exception:
+                pass
+
+    def _selected(self) -> str | None:
+        table = self.query_one(DataTable)
+        if not table.row_count:
+            return None
+        try:
+            return table.coordinate_to_cell_key(table.cursor_coordinate)[0].value
+        except Exception:
+            return None
+
+    def on_screen_resume(self) -> None:
+        self.cam.unlock()
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self._locate(event.row_key.value)
+
+    def action_locate(self) -> None:
+        self._locate(self._selected())
+
+    def _locate(self, mac: str | None) -> None:
+        if not mac:
+            return
+        t = self.cam.devices.get(mac)
+        ch = t.info.get("channel") if t else None
+        if ch:
+            self.cam.lock(int(ch))
+        self.app.push_screen(LocatorScreen(self.cam.devices, mac, "WLAN-GERÄT",
+                                           stale_after=10, trend_window=4, details=details))
+
+    def action_longer(self) -> None:
+        self.dwell = min(60.0, self.dwell + 3)
+        self.cam.reconfigure(dwell=self.dwell)
+
+    def action_shorter(self) -> None:
+        self.dwell = max(5.0, self.dwell - 3)
+        self.cam.reconfigure(dwell=self.dwell)
+
+    def action_cycle_band(self) -> None:
+        self.band = BANDS_CYCLE[(BANDS_CYCLE.index(self.band) + 1) % len(BANDS_CYCLE)]
+        self.run_worker(self._start(), group="replan", exclusive=True)
+
+    def action_replan(self) -> None:
+        self.run_worker(self._start(), group="replan", exclusive=True)
+
+    def action_toggle_pause(self) -> None:
+        self.cam.paused = not self.cam.paused
 
 
 class CamStationsScreen(Screen):

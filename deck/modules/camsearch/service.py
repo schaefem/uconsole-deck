@@ -63,6 +63,12 @@ class CamService:
         self.running = True
         self._task = asyncio.create_task(self._supervise())
 
+    def reconfigure(self, dwell: float | None = None) -> None:
+        """Verweildauer ändern, ohne die gesammelten Geräte zu verlieren."""
+        if dwell is not None:
+            self.dwell = dwell
+        self._gen += 1  # laufenden Helfer neu starten, Geräteliste bleibt
+
     def lock(self, channel: int) -> None:
         self._locked = channel
         self._gen += 1  # bricht den laufenden Helfer, Supervisor startet mit festem Kanal neu
