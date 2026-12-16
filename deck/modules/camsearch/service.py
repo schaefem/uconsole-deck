@@ -61,11 +61,11 @@ class CamService:
             self.error = "kein WLAN-Adapter mit Monitor-Modus gefunden"
             return
         self.running = True
-        self._task = asyncio.create_task(self._rotate())
+        self._task = asyncio.create_task(self._supervise())
 
     def lock(self, channel: int) -> None:
         self._locked = channel
-        self._gen += 1
+        self._gen += 1  # bricht den laufenden Helfer, Supervisor startet mit festem Kanal neu
 
     def unlock(self) -> None:
         if self._locked is not None:
@@ -76,56 +76,61 @@ class CamService:
     def rotating(self) -> bool:
         return self._locked is None and len(self.channels) > 1
 
-    async def _rotate(self) -> None:
-        idx = 0
+    async def _supervise(self) -> None:
+        """Hält GENAU EINEN Helfer am Laufen; der Helfer hoppt die Kanäle intern.
+        Neustart nur bei Lock/Unlock oder wenn der Helfer von selbst stirbt."""
         while self.running:
             if self.paused or not self.channels:
                 await self._kill()
                 await asyncio.sleep(0.3)
                 continue
-            if self._locked is not None:
-                ch = self._locked
-            else:
-                ch = self.channels[idx % len(self.channels)]
-                idx += 1
-            self.current = ch
-            await self._monitor(ch)
-
-    async def _monitor(self, channel: int) -> None:
-        gen = self._gen
-        dwell = 3600 if self._locked is not None else self.dwell
-        try:
-            self._proc = await asyncio.create_subprocess_exec(
-                "sudo", "-n", str(HELPER), "--phy", self.phy.name, "--channel", str(channel),
-                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
-        except Exception as exc:
-            self.error = str(exc)
-            await asyncio.sleep(2)
-            return
-        loop = asyncio.get_running_loop()
-        end = loop.time() + dwell
-        try:
-            while (self.running and not self.paused and self._gen == gen
-                   and loop.time() < end):
+            gen = self._gen
+            chans = [self._locked] if self._locked is not None else self.channels
+            self.current = chans[0]
+            try:
+                self._proc = await asyncio.create_subprocess_exec(
+                    "sudo", "-n", str(HELPER), "--phy", self.phy.name,
+                    "--channels", ",".join(str(c) for c in chans), "--dwell", str(self.dwell),
+                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            except Exception as exc:
+                self.error = str(exc)
+                await asyncio.sleep(3)  # kein Dauer-Neustart bei Fehler
+                continue
+            await self._read(gen)
+            if self.running and self._gen == gen and not self.paused and not self.error:
+                # Helfer von selbst gestorben → Grund aus stderr holen
                 try:
-                    line = await asyncio.wait_for(self._proc.stdout.readline(), 1)
-                except asyncio.TimeoutError:
-                    continue
-                if not line:
-                    break
-                try:
-                    data = json.loads(line)
-                except ValueError:
-                    continue
-                if "error" in data:
-                    self.error = data["error"]
-                    continue
-                self.apply(data, channel)
-        finally:
+                    err = (await asyncio.wait_for(self._proc.stderr.read(), 2)).decode(errors="replace")
+                    if err.strip():
+                        self.error = err.strip().splitlines()[-1][:120]
+                except Exception:
+                    pass
             await self._kill()
+            if self.running and self._gen == gen and not self.paused:
+                await asyncio.sleep(3)  # vor Neustart kurz warten, nie Dauerschleife
+
+    async def _read(self, gen: int) -> None:
+        assert self._proc and self._proc.stdout
+        while self.running and not self.paused and self._gen == gen:
+            try:
+                line = await asyncio.wait_for(self._proc.stdout.readline(), 1.5)
+            except asyncio.TimeoutError:
+                if self._proc.returncode is not None:
+                    break
+                continue
+            if not line:
+                break
+            try:
+                data = json.loads(line)
+            except ValueError:
+                continue
+            if "error" in data:
+                self.error = data["error"]
+                continue
+            self.current = data.get("channel", self.current)
+            self.apply(data)
 
     def apply(self, data: dict, channel: int | None = None) -> None:
-        channel = channel if channel is not None else self.current
         now = time.time()
         for s in data.get("stations", []):
             if self.bssids and s.get("bssid") not in self.bssids:
@@ -147,7 +152,8 @@ class CamService:
             t.info["_raw"] = raw
             t.info.update(bssid=s.get("bssid"), up_kbit=up_kbit, down_kbit=down_kbit,
                           up_peak=max(t.info.get("up_peak", 0.0), up_kbit),
-                          channel=channel, seen_at=now, probing=s.get("probing", False))
+                          channel=s.get("chan") or channel or self.current, seen_at=now,
+                          probing=s.get("probing", False))
             if s.get("rssi") is not None:
                 t.update(s["rssi"])
             elif t.count == 0:
