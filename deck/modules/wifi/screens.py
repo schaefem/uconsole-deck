@@ -9,7 +9,7 @@ from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
 from ...logbook_ui import edit_note, toggle_favorite
 from ...tracking import StableOrder, Track
-from ...ui import TitleBar
+from ...ui import TitleBar, spinner
 from .service import WifiService
 
 SYMBOL = {"offen": "○", "wep": "◐", "wpa": "●"}
@@ -50,6 +50,7 @@ class WifiScreen(Screen):
         super().__init__()
         self.service = service
         self.order = StableOrder(4.0)
+        self._frame = 0
 
     def compose(self) -> ComposeResult:
         yield TitleBar("WLAN-SCANNER")
@@ -61,7 +62,7 @@ class WifiScreen(Screen):
         table.add_columns("Signal", "dBm", "~Dist", " ", "!", "SSID", "Band", "Kanal", "Hersteller",
                           "BSSID", "Sicherheit")
         await self.service.start()
-        self.set_interval(1.0, self.refresh_table)
+        self.set_interval(0.5, self.refresh_table)
         table.focus()
 
     async def on_unmount(self) -> None:
@@ -72,9 +73,10 @@ class WifiScreen(Screen):
 
     def refresh_table(self) -> None:
         svc = self.service
+        self._frame += 1
         info = self.query_one("#scaninfo", Static)
         nets = self.order.apply(svc.visible())
-        state = "[b]⏸ PAUSE[/b]" if svc.paused else f"▶ alle {svc.effective_interval:.0f} s"
+        state = "[b]⏸ PAUSE[/b]" if svc.paused else f"{spinner(self._frame)} alle {svc.effective_interval:.0f} s"
         msg = f"{len(nets)} Netze  ·  {state}  ·  Quelle: {svc.backend or '…'}"
         if svc.error:
             msg += f"  ·  [b red]Fehler:[/] {svc.error}"

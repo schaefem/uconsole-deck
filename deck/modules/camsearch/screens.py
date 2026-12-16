@@ -12,6 +12,23 @@ from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...logbook_ui import edit_note, toggle_favorite
 from ...netgroup import group_networks
 from ...tracking import StableOrder, Track
+from ...ui import DIM, GOLD, GREEN, ORANGE, RED, spinner
+
+HIGH_KBIT = 300  # ab hier gilt der Upload als auffällig hoch (Videostream-Verdacht)
+
+
+def rate_text(kbit: float, up: bool = False) -> Text:
+    """Datenrate farblich abgestuft – hoher Upload wird besonders markiert."""
+    v = kbit or 0.0
+    if up and v >= HIGH_KBIT:
+        return Text(f"⇡{v:.0f}", style=f"bold {RED}")
+    if v >= HIGH_KBIT:
+        return Text(f"{v:.0f}", style=f"bold {GOLD}")
+    if v >= 50:
+        return Text(f"{v:.0f}", style=ORANGE)
+    if v >= 5:
+        return Text(f"{v:.0f}", style=GREEN)
+    return Text(f"{v:.0f}", style=DIM)
 from ...ui import TitleBar
 from ..bt_scanner.screens import CAM_STYLE, cam_cell
 from ..wifi.service import WifiService
@@ -57,7 +74,7 @@ class CamApScreen(Screen):
         self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
-        yield TitleBar("KAMERA-SUCHE · NETZ WÄHLEN")
+        yield TitleBar("GERÄTE IM WLAN · NETZ WÄHLEN")
         yield Static(f"Monitor-Adapter: {self.adapter}", classes="status")
         yield Static("Starte WLAN-Scan …", id="scaninfo", classes="status")
         yield DataTable(id="aps", cursor_type="row")
@@ -244,7 +261,7 @@ class AllScanScreen(Screen):
         self._frame = 0
 
     def compose(self) -> ComposeResult:
-        yield TitleBar("KAMERA-SUCHE · ALLE NETZE")
+        yield TitleBar("GERÄTE IM WLAN · ALLE NETZE")
         yield Static(id="allinfo", classes="status")
         yield DataTable(id="allstations", cursor_type="row")
 
@@ -325,7 +342,7 @@ class AllScanScreen(Screen):
                 lb.see("station", t.address, "", t.vendor, t.rssi, i.get("suspect"))
             table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.vendor or "–",
                           lb.decorate("station", t.address, t.address), band, net,
-                          f"{i.get('up_kbit', 0):.0f}", f"{i.get('down_kbit', 0):.0f}",
+                          rate_text(i.get("up_kbit", 0), up=True), rate_text(i.get("down_kbit", 0)),
                           fmt_seen(i.get("seen_at")), key=t.address)
         if sel and sel in cam.devices:
             try:
@@ -402,10 +419,11 @@ class CamStationsScreen(Screen):
         self.cells = cells
         self.order = StableOrder(3.0)
         self.by_upload = True
+        self._frame = 0
 
     def compose(self) -> ComposeResult:
         chans = ", ".join(str(c["channel"]) for c in self.cells)
-        yield TitleBar("KAMERA-SUCHE · GERÄTE IM NETZ")
+        yield TitleBar("GERÄTE IM WLAN · IM NETZ")
         yield Static(f"{self.ssid}  ·  Kanäle {chans}", classes="status")
         yield Static("Starte Mitschnitt …", id="caminfo", classes="status")
         yield DataTable(id="stations", cursor_type="row")
@@ -415,7 +433,7 @@ class CamStationsScreen(Screen):
             "Signal", "dBm", "!", "Hersteller", "MAC", "Kanal", "↑ kbit/s", "↓ kbit/s",
             "Daten", "Gefunden")
         await self.cam.start(self.cells)
-        self.set_interval(1.0, self.refresh_table)
+        self.set_interval(0.5, self.refresh_table)
         self.query_one(DataTable).focus()
 
     async def action_back(self) -> None:
@@ -428,17 +446,19 @@ class CamStationsScreen(Screen):
 
     def refresh_table(self) -> None:
         cam = self.cam
+        self._frame += 1
+        spin = spinner(self._frame)
         key = (lambda t: t.info.get("up_peak", 0)) if self.by_upload else (lambda t: t.rssi)
         devs = self.order.apply(cam.visible(), key=key)
         sus = sum(1 for t in devs if t.info.get("suspect"))
         if cam.paused:
             state = "⏸ PAUSE"
         elif cam._locked is not None:
-            state = f"● Kanal {cam.current} (Ortung)"
+            state = f"{spin} Kanal {cam.current} (Ortung)"
         elif cam.rotating:
-            state = f"● rotiert · Kanal {cam.current}"
+            state = f"{spin} rotiert · Kanal {cam.current}"
         else:
-            state = f"● Kanal {cam.current}"
+            state = f"{spin} Kanal {cam.current}"
         msg = (f"{len(devs)} Geräte  ·  {sus} verdächtig  ·  {state}  ·  "
                f"sortiert nach {'Upload' if self.by_upload else 'Signal'}")
         if cam.error:
@@ -458,8 +478,8 @@ class CamStationsScreen(Screen):
                     lb.event("station", t.address, f"Kamera-Verdacht in {self.ssid}: {i['suspect']}")
             table.add_row(signal_bar(t.rssi), f"{t.rssi:.0f}", cam_cell(t), t.vendor or "–",
                           lb.decorate("station", t.address, t.address),
-                          str(i.get("channel", "?")), f"{i.get('up_kbit', 0):.0f}",
-                          f"{i.get('down_kbit', 0):.0f}", fmt_bytes(i.get("total", 0)),
+                          str(i.get("channel", "?")), rate_text(i.get("up_kbit", 0), up=True),
+                          rate_text(i.get("down_kbit", 0)), fmt_bytes(i.get("total", 0)),
                           fmt_seen(i.get("seen_at")), key=t.address)
         if sel and sel in cam.devices:
             try:

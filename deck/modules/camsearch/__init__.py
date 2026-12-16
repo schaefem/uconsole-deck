@@ -5,7 +5,7 @@ from ..base import DeckModule
 
 class CamSearchModule(DeckModule):
     id = "camsearch"
-    name = "Kamera-Suche"
+    name = "Geräte im WLAN suchen"
     icon = "CAM"
     description = "Geräte in einem WLAN finden – versteckte Kameras an Hersteller und Upload erkennen"
     order = 16

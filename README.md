@@ -1,6 +1,6 @@
 # uConsole Deck
 
-Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole.
+Modulares Terminal-Multitool im Flipper-Stil für die Clockwork uConsole. Startmenü als Kachel-Raster mit farbigen Icons, Lade-Animationen und dezenten Akzentfarben.
 
 | Modul | Funktion |
 |-------|----------|

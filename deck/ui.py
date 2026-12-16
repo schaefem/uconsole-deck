@@ -1,4 +1,4 @@
-"""Gemeinsame UI-Bausteine: Titelleiste und das Menü-Popup (Taste m)."""
+"""Gemeinsame UI-Bausteine: Titelleiste, Menü-Popup (Taste m), Farben, Modul-Icons."""
 
 from __future__ import annotations
 
@@ -7,6 +7,53 @@ from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Static
+
+# ── Farbpalette (Orange dominiert, dezente Akzente) ──
+ORANGE = "#FF8C1A"
+CYAN = "#5CC8E0"
+GREEN = "#5FCF8A"
+PURPLE = "#C089E0"
+RED = "#FF5555"
+GOLD = "#FFC24D"
+DIM = "#7A4A12"
+
+# Lade-Spinner (Braille), dreht sich flüssig
+SPINNER = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
+
+
+def spinner(frame: int) -> str:
+    return SPINNER[frame % len(SPINNER)]
+
+
+# ── Modul-Icons fürs Startmenü (3 Zeilen) + Akzentfarbe je Modul ──
+MODULE_ICONS: dict[str, tuple[str, str, str]] = {
+    "roomcheck":  ("╭─────╮", "│ ⌂ ◠ │", "╰──┬──╯"),
+    "bt_scanner": (" ╲ ┃   ", " ━╋┫   ", " ╱ ┃   "),
+    "trackers":   (" ╲ │ ╱ ", "─ ◎ ─  ", " ╱ │ ╲ "),
+    "wifi":       ("  ·⌒·  ", " ⌒⌒⌒⌒ ", "   ●   "),
+    "camsearch":  ("▗▄▄▄▄▄▖", "▐ (◉) ▌", "▝▀▀▀▀▀▘"),
+    "wlansec":    (" ╭┉┉┉╮ ", " │▐█▌│ ", " ╰───╯ "),
+    "subghz":     (" ╲ ┃ ╱ ", "  ━┃━  ", "   ┃   "),
+    "cc1101":     (" ∿ ∿ ∿ ", "∿ ∿ ∿ ∿", " ∿ ∿ ∿ "),
+    "gps":        (" ╲  ◦  ", " ◦─⊕─◦ ", "  ◦  ╱ "),
+    "sdr":        ("    ▂ ▆", " ▂▄▆█▆ ", "▆█▆▄▂  "),
+    "logbook":    ("▞▀▀▀▀▀▚", "▌  ≡  ▐", "▚▄▄▄▄▄▞"),
+    "system":     (" ·╶⊙╴· ", "╶⊙╴ ╶⊙╴", " ·╶⊙╴· "),
+}
+MODULE_ACCENT: dict[str, str] = {
+    "roomcheck": GREEN, "bt_scanner": CYAN, "trackers": RED, "wifi": CYAN,
+    "camsearch": PURPLE, "wlansec": GOLD, "subghz": GREEN, "cc1101": PURPLE,
+    "gps": CYAN, "sdr": GREEN, "logbook": ORANGE, "system": CYAN,
+}
+_FALLBACK_ICON = ("╭─────╮", "│  ·  │", "╰─────╯")
+
+
+def module_icon(module_id: str) -> tuple[str, str, str]:
+    return MODULE_ICONS.get(module_id, _FALLBACK_ICON)
+
+
+def module_accent(module_id: str) -> str:
+    return MODULE_ACCENT.get(module_id, ORANGE)
 
 # Icons: bis zu 4 Zeilen × 11 Zeichen aus Block- und Rahmenzeichen
 # (rendern in jedem gängigen Monospace-Font, z. B. DejaVu Sans Mono)

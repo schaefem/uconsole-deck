@@ -4,18 +4,19 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from rich.text import Text
 from textual.app import App, ComposeResult
 from textual.binding import Binding
+from textual.containers import Grid, VerticalScroll
 from textual.screen import ModalScreen, Screen
-from textual.widgets import Label, ListItem, ListView, Static
+from textual.widgets import Static
 
 from . import __version__
 from .hw import battery_percent
 from .logbook import DB_PATH, Logbook
 from .modules import DeckModule, discover
-from .ui import MenuScreen, TitleBar, menu_entries
-
-ORANGE = "#FF8C1A"
+from .ui import (CYAN, DIM, GREEN, MenuScreen, ORANGE, TitleBar, menu_entries,
+                 module_accent, module_icon, spinner)
 
 CSS = f"""
 Screen {{ background: #000000; color: {ORANGE}; }}
@@ -29,13 +30,16 @@ Screen {{ background: #000000; color: {ORANGE}; }}
 .status {{ height: 1; padding: 0 1; color: #C06A10; }}
 .panel {{ border: round {ORANGE}; padding: 1 2; height: auto; }}
 
-#menu {{ border: round {ORANGE}; height: 1fr; background: #000000; }}
-#menu > ListItem {{ padding: 0 1; height: auto; background: #000000; color: {ORANGE}; }}
-#menu > ListItem.-highlight, #menu:focus > ListItem.-highlight {{
-    background: {ORANGE}; color: #000000;
+#applets {{ height: auto; grid-gutter: 0 1; padding: 1 1 0 1; grid-rows: 7; }}
+#appletscroll {{ height: 1fr; }}
+.applet {{
+    height: 7; width: 23; content-align: center middle; text-align: center;
+    border: round #5A3508; border-title-color: {ORANGE}; border-title-style: bold;
+    background: #0A0500;
 }}
-#menu > ListItem.unavailable {{ color: #5A3508; }}
-#menu > ListItem.unavailable.-highlight {{ background: #5A3508; color: #000000; }}
+.applet:focus {{ border: round {ORANGE}; background: #1A0E00; }}
+.applet.unavailable {{ border: round #3A2408; }}
+#applethelp {{ height: 2; padding: 0 1; color: #C06A10; }}
 
 DataTable {{ height: 1fr; background: #000000; color: {ORANGE}; border: round {ORANGE}; }}
 DataTable > .datatable--header {{ background: #1A0E00; color: {ORANGE}; text-style: bold; }}
@@ -73,32 +77,57 @@ ModalScreen {{ align: center middle; background: #000000 70%; }}
 """
 
 
-class ModuleItem(ListItem):
-    def __init__(self, module: DeckModule, ok: bool, reason: str) -> None:
-        super().__init__(classes="" if ok else "unavailable")
-        self.module = module
-        self._ok = ok
-        self._reason = reason
+class AppletTile(Static, can_focus=True):
+    """Eine Kachel im Startmenü: farbiges Icon + Name, abgedunkelt wenn nicht nutzbar."""
 
-    def compose(self) -> ComposeResult:
-        sub = self.module.description if self._ok else self._reason
-        icon = f"{self.module.icon:<3}"
-        yield Label(f"[b]\\[{icon}]  {self.module.name}[/b]\n        {sub}")
+    def __init__(self, module: DeckModule, ok: bool, reason: str) -> None:
+        super().__init__(classes="applet" if ok else "applet unavailable")
+        self.module = module
+        self.ok = ok
+        self.reason = reason
+        self.border_title = module.icon.strip()
+
+    def render(self) -> Text:
+        icon = module_icon(self.module.id)
+        accent = module_accent(self.module.id) if self.ok else DIM
+        name_style = "bold " + (ORANGE if self.ok else DIM)
+        t = Text(justify="center")
+        for line in icon:
+            t.append(line + "\n", style=accent)
+        t.append(self.module.name, style=name_style)
+        return t
 
 
 class LauncherScreen(Screen):
-    BINDINGS = [Binding("q", "app.quit", "Beenden"), Binding("f5", "reload", "Hardware neu prüfen")]
+    BINDINGS = [
+        Binding("enter", "open", "Öffnen"),
+        Binding("q", "app.quit", "Beenden"),
+        Binding("f5", "reload", "Hardware neu prüfen"),
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._frame = 0
+        self.cols = 1
 
     def compose(self) -> ComposeResult:
         yield TitleBar(f"uCONSOLE DECK  v{__version__}")
         yield Static(id="statusbar", classes="status")
-        yield ListView(id="menu")
+        with VerticalScroll(id="appletscroll"):
+            yield Grid(id="applets")
+        yield Static(id="applethelp")
 
     async def on_mount(self) -> None:
+        self.cols = max(2, min(5, (self.app.size.width - 4) // 24))
+        self.query_one("#applets", Grid).styles.grid_size_columns = self.cols
         await self.action_reload()
         self._update_status()
-        self.set_interval(5, self._update_status)
+        self.set_interval(1, self._tick)
         self.run_worker(self._check_updates(), exclusive=True)
+
+    def _tick(self) -> None:
+        self._frame += 1
+        self._update_status()
 
     async def _check_updates(self) -> None:
         from . import updater
@@ -111,13 +140,34 @@ class LauncherScreen(Screen):
         self._update_status()
 
     async def action_reload(self) -> None:
-        menu = self.query_one(ListView)
-        await menu.clear()
-        for module in self.app.modules:
-            ok, reason = module.available(self.app)
-            await menu.append(ModuleItem(module, ok, reason))
-        menu.index = 0
-        menu.focus()
+        grid = self.query_one("#applets", Grid)
+        await grid.remove_children()
+        tiles = [AppletTile(m, *m.available(self.app)) for m in self.app.modules]
+        await grid.mount(*tiles)
+        if tiles:
+            tiles[0].focus()
+
+    def on_descendant_focus(self, event) -> None:
+        tile = event.widget
+        if isinstance(tile, AppletTile):
+            text = tile.module.description if tile.ok else f"[dim]nicht verfügbar:[/] {tile.reason}"
+            self.query_one("#applethelp", Static).update(text)
+
+    def _tiles(self) -> list[AppletTile]:
+        return list(self.query(AppletTile))
+
+    def on_key(self, event) -> None:
+        moves = {"left": -1, "right": 1, "up": -self.cols, "down": self.cols}
+        if event.key in moves:
+            event.stop()
+            tiles = self._tiles()
+            if not tiles:
+                return
+            cur = tiles.index(self.focused) if self.focused in tiles else 0
+            nxt = cur + moves[event.key]
+            if 0 <= nxt < len(tiles):
+                tiles[nxt].focus()
+                tiles[nxt].scroll_visible(animate=False)
 
     def on_screen_resume(self) -> None:
         self._update_status()
@@ -128,20 +178,19 @@ class LauncherScreen(Screen):
         if bat is not None:
             parts.append(f"BAT {bat}%")
         if self.app.demo:
-            parts.append("DEMO-MODUS")
+            parts.append(f"[{CYAN}]DEMO[/]")
         if self.app.update_available:
-            parts.append("[b]UPDATE VERFÜGBAR → System[/b]")
-        self.query_one("#statusbar", Static).update("  ·  ".join(parts))
+            parts.append(f"[b {GREEN}]{spinner(self._frame)} UPDATE VERFÜGBAR → System[/]")
+        self.query_one("#statusbar", Static).update("   ·   ".join(parts))
 
-    def on_list_view_selected(self, event: ListView.Selected) -> None:
-        item = event.item
-        if not isinstance(item, ModuleItem):
+    def action_open(self) -> None:
+        tile = self.focused
+        if not isinstance(tile, AppletTile):
             return
-        ok, reason = item.module.available(self.app)
-        if not ok:
-            self.notify(reason, severity="warning")
+        if not tile.ok:
+            self.notify(tile.reason, severity="warning")
             return
-        self.app.push_screen(item.module.create_screen(self.app))
+        self.app.push_screen(tile.module.create_screen(self.app))
 
 
 class DeckApp(App):

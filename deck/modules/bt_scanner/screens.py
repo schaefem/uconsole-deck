@@ -8,10 +8,11 @@ from textual.containers import Vertical
 from textual.screen import ModalScreen, Screen
 from textual.widgets import DataTable, Static
 
+from rich.text import Text
+
 from ...locator import LocatorScreen, fmt_dist, signal_bar
 from ...tracking import StableOrder, Track
-from ...ui import TitleBar
-from rich.text import Text
+from ...ui import TitleBar, spinner
 
 from ... import vendors
 from ...logbook_ui import edit_note, toggle_favorite
@@ -113,6 +114,7 @@ class ScannerScreen(Screen):
         self.named_only = False
         self.hidden: set[str] = set()
         self.order = StableOrder(4.0)
+        self._frame = 0
 
     def compose(self) -> ComposeResult:
         yield TitleBar("BLUETOOTH-SCANNER")
@@ -130,6 +132,7 @@ class ScannerScreen(Screen):
         await self.service.stop()
 
     def refresh_table(self) -> None:
+        self._frame += 1
         info = self.query_one("#scaninfo", Static)
         if self.service.error:
             info.update(f"[b red]Fehler:[/] {self.service.error}")
@@ -142,9 +145,10 @@ class ScannerScreen(Screen):
             flags.append("nur benannte")
         if self.hidden:
             flags.append(f"{len(self.hidden)} Namen ausgeblendet")
+        lead = "⏸" if self.service.paused else spinner(self._frame)
         if self.service.paused:
-            flags.append("[b]⏸ PAUSE[/b]")
-        info.update(f"{len(devices)} Geräte  ·  " + "  ·  ".join(flags))
+            flags.append("[b]PAUSE[/b]")
+        info.update(f"{lead} {len(devices)} Geräte  ·  " + "  ·  ".join(flags))
 
         table = self.query_one(DataTable)
         selected = self._selected_address()
