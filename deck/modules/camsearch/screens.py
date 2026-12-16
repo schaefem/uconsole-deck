@@ -40,12 +40,11 @@ def details(t: Track) -> str:
 class CamApScreen(Screen):
     """Schritt 1: Netz wählen (Liste kommt vom normalen WLAN-Scan)."""
 
-    LEGEND = ("Standard: nur 2,4 GHz belauschen – dort hängen billige Kameras, und der Stick\n"
-              "muss nicht zwischen den Bändern wechseln (schonender). Mit g auch 5 GHz.")
+    LEGEND = ("Bei einem Netz mit 2,4 und 5 GHz fragt das Deck, welches Band belauscht werden soll.\n"
+              "Ein Band = fester Kanal (stabil). Kameras hängen meist auf 2,4 GHz.")
     BINDINGS = [
         Binding("escape", "app.pop_screen", "Zurück"),
         Binding("o", "choose", "Netz untersuchen"),
-        Binding("g", "toggle_band", "2,4 / 5 GHz"),
         Binding("u", "rescan", "Jetzt scannen"),
     ]
 
@@ -54,7 +53,6 @@ class CamApScreen(Screen):
         self.wifi = wifi
         self.cam = cam
         self.adapter = adapter
-        self.include_5ghz = False
         self.order = StableOrder(4.0)
 
     def compose(self) -> ComposeResult:
@@ -82,8 +80,7 @@ class CamApScreen(Screen):
         groups = group_networks(self.wifi.visible())
         self._groups = {g["key"]: g for g in groups}
         reps = self.order.apply([g["best"] for g in groups])
-        band = "2,4 + 5 GHz" if self.include_5ghz else "nur 2,4 GHz"
-        info = f"{len(groups)} Netze ({len(self.wifi.devices)} Funkzellen)  ·  {band}"
+        info = f"{len(groups)} Netze ({len(self.wifi.devices)} Funkzellen)"
         if self.wifi.error:
             info += f"  ·  Fehler: {self.wifi.error}"
         self.query_one("#scaninfo", Static).update(info)
@@ -134,17 +131,74 @@ class CamApScreen(Screen):
         if not cells:
             self.notify("Kanäle dieses Netzes unbekannt", severity="warning")
             return
-        if not self.include_5ghz:
-            only24 = [c for c in cells if c["channel"] <= 14]
-            cells = only24 or cells  # 5-GHz-only-Netz: dann eben doch 5 GHz
-        self.app.push_screen(CamStationsScreen(self.cam, g["ssid"], cells))
+        bands: dict[str, list[dict]] = {}
+        for c in cells:
+            bands.setdefault("2,4 GHz" if c["channel"] <= 14 else "5 GHz", []).append(c)
+        if len(bands) <= 1:  # nur ein Band → direkt, kein Bandwechsel
+            self._monitor(g["ssid"], cells)
+            return
+        options = []
+        for label in ("2,4 GHz", "5 GHz"):
+            if label in bands:
+                note = "fester Kanal" if len(bands[label]) == 1 else "wechselt Kanäle"
+                options.append({"label": label, "cells": bands[label], "note": note})
+        options.append({"label": "Beide Bänder", "cells": cells, "note": "wechselt Kanäle"})
+        self.app.push_screen(BandPickerScreen(g["ssid"], options,
+                                              lambda cells: self._monitor(g["ssid"], cells)))
 
-    def action_toggle_band(self) -> None:
-        self.include_5ghz = not self.include_5ghz
-        self.refresh_table()
+    def _monitor(self, ssid: str, cells: list[dict]) -> None:
+        self.app.push_screen(CamStationsScreen(self.cam, ssid, cells))
 
     def action_rescan(self) -> None:
         self.run_worker(self.wifi.scan_once(), group="rescan")
+
+
+class BandPickerScreen(Screen):
+    """Netz hat 2,4 und 5 GHz – welches Band belauschen?"""
+
+    LEGEND = "Ein Band = fester Kanal (stabil). „Beide Bänder“ wechselt die Kanäle."
+    BINDINGS = [
+        Binding("escape", "app.pop_screen", "Zurück"),
+        Binding("o", "pick", "Dieses Band"),
+    ]
+
+    def __init__(self, ssid, options, on_pick):
+        super().__init__()
+        self.ssid = ssid
+        self.options = options
+        self.on_pick = on_pick
+
+    def compose(self) -> ComposeResult:
+        yield TitleBar("BAND WÄHLEN")
+        yield Static(f"„{self.ssid}“ funkt auf mehreren Bändern – welches untersuchen?",
+                     classes="status")
+        yield DataTable(id="bands", cursor_type="row")
+
+    def on_mount(self) -> None:
+        table = self.query_one(DataTable)
+        table.add_columns("Band", "Kanäle", "Hinweis")
+        for i, opt in enumerate(self.options):
+            chans = ", ".join(str(c["channel"]) for c in opt["cells"])
+            table.add_row(opt["label"], chans, opt["note"], key=str(i))
+        table.focus()
+
+    def _go(self, key: str | None) -> None:
+        if key is None:
+            return
+        opt = self.options[int(key)]
+        self.app.pop_screen()
+        self.on_pick(opt["cells"])
+
+    def on_data_table_row_selected(self, event: DataTable.RowSelected) -> None:
+        self._go(event.row_key.value)
+
+    def action_pick(self) -> None:
+        table = self.query_one(DataTable)
+        if table.row_count:
+            try:
+                self._go(table.coordinate_to_cell_key(table.cursor_coordinate)[0].value)
+            except Exception:
+                pass
 
 
 def fmt_seen(ts: float | None) -> str:
