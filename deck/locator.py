@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 from typing import Callable
 
+from textual import work
 from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.screen import Screen
@@ -12,6 +13,7 @@ from textual.widgets import Digits, Sparkline, Static
 
 from .ui import TitleBar
 
+from . import vendor_info
 from .tracking import Track
 
 
@@ -71,10 +73,39 @@ class LocatorScreen(Screen):
         yield Static(id="trend")
         yield Sparkline([], id="spark", summary_function=max)
         yield Static(id="peak", classes="status")
+        card = Static(id="vendorcard", classes="panel")
+        card.border_title = "HERSTELLER"
+        yield card
 
     def on_mount(self) -> None:
+        self._show_vendor_local()
+        self._load_vendor_online()
         self.set_interval(0.25, self.tick)
         self.tick()
+
+    def _show_vendor_local(self) -> None:
+        lines = vendor_info.local_lines(self.address, self._vendor_name())
+        lines.append("[#7A4A12]Online-Details werden geladen …[/]")
+        self.query_one("#vendorcard", Static).update("\n".join(lines))
+
+    def _vendor_name(self) -> str:
+        t = self.tracks.get(self.address)
+        return (getattr(t, "vendor", "") or "") if t else ""
+
+    @work(exclusive=True)
+    async def _load_vendor_online(self) -> None:
+        import asyncio
+
+        info = await asyncio.to_thread(vendor_info.online, self.address)
+        lines = vendor_info.local_lines(self.address, self._vendor_name())
+        if info is None:
+            lines.append("[#7A4A12]Online-Details nicht verfügbar (offline?).[/]")
+        else:
+            lines += vendor_info.online_lines(info)
+        try:
+            self.query_one("#vendorcard", Static).update("\n".join(lines))
+        except Exception:
+            pass  # Screen bereits verlassen
 
     def tick(self) -> None:
         t = self.tracks.get(self.address)
