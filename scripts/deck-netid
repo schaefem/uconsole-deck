@@ -1,0 +1,323 @@
+#!/usr/bin/env python3
+"""Root-Helfer für das LAN-Check-Modul des uConsole Deck.
+
+Identifiziert, was am Ende eines Ethernet-Kabels hängt – rein passiv plus
+optionalem ARP-Sweep. Gibt EINE JSON-Zeile auf stdout aus.
+
+Aufruf (per sudo):
+    deck-netid <iface> [--capture SEK] [--sweep]
+
+Hört auf dem Interface mit (Roh-Socket) und wertet aus:
+  * LLDP (IEEE 802.1AB)  – Switch-/Gerätename, Port, Port-Beschreibung, Mgmt-IP, VLAN
+  * CDP  (Cisco)         – Device-ID, Port, Plattform, native VLAN
+  * ARP / DHCP / STP / mDNS / NetBIOS – beobachtete Hosts, Namen, Router, Switch-MAC
+Optional --sweep: ARP-Sweep im eigenen /24, um Live-Hosts einzusammeln.
+
+Liest nur Kopfdaten für die Identifikation, keine Nutzinhalte.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import select
+import socket
+import struct
+import sys
+import time
+
+ETH_P_ALL = 0x0003
+LLDP_ETHERTYPE = 0x88CC
+CDP_MULTICAST = b"\x01\x00\x0c\xcc\xcc\xcc"
+STP_MULTICAST = b"\x01\x80\xc2\x00\x00\x00"
+
+
+def mac_str(b: bytes) -> str:
+    return ":".join(f"{x:02x}" for x in b)
+
+
+# ---------------------------------------------------------------- LLDP
+def parse_lldp(payload: bytes) -> dict:
+    """LLDP-TLVs auswerten. Gibt die für die Beschriftung nützlichen Felder zurück."""
+    out: dict = {}
+    i = 0
+    n = len(payload)
+    while i + 2 <= n:
+        head = (payload[i] << 8) | payload[i + 1]
+        ttype = head >> 9
+        tlen = head & 0x1FF
+        i += 2
+        val = payload[i : i + tlen]
+        i += tlen
+        if ttype == 0:  # Ende
+            break
+        if len(val) < 1 and ttype in (1, 2):
+            continue
+        if ttype == 1:  # Chassis-ID
+            out["chassis"] = _id_field(val)
+        elif ttype == 2:  # Port-ID
+            out["port"] = _id_field(val)
+        elif ttype == 4:  # Port-Beschreibung
+            out["port_desc"] = _txt(val)
+        elif ttype == 5:  # System-Name
+            out["name"] = _txt(val)
+        elif ttype == 6:  # System-Beschreibung
+            out["desc"] = _txt(val)
+        elif ttype == 8 and len(val) >= 2:  # Management-Adresse
+            alen = val[0]
+            if alen >= 1:
+                subtype = val[1]
+                addr = val[2 : 1 + alen]
+                if subtype == 1 and len(addr) == 4:
+                    out["mgmt_ip"] = ".".join(str(x) for x in addr)
+                elif subtype == 2 and len(addr) == 16:
+                    out["mgmt_ip"] = _ipv6(addr)
+        elif ttype == 127 and len(val) >= 4:  # organisationsspezifisch
+            oui = val[0:3]
+            subtype = val[3]
+            if oui == b"\x00\x80\xc2" and subtype == 1 and len(val) >= 6:  # Port-VLAN-ID
+                out["vlan"] = (val[4] << 8) | val[5]
+    return out
+
+
+def _id_field(val: bytes) -> str:
+    """Chassis-/Port-ID: erstes Byte ist der Subtyp."""
+    if not val:
+        return ""
+    subtype = val[0]
+    rest = val[1:]
+    if subtype in (4,) and len(rest) == 6:  # MAC
+        return mac_str(rest)
+    if subtype in (5,) and len(rest) == 4:  # Netzwerkadresse (IPv4)
+        return ".".join(str(x) for x in rest)
+    return _txt(rest) or mac_str(rest)
+
+
+def _txt(val: bytes) -> str:
+    return val.decode("utf-8", "replace").strip("\x00").strip()
+
+
+def _ipv6(b: bytes) -> str:
+    return ":".join(f"{(b[i] << 8) | b[i + 1]:x}" for i in range(0, 16, 2))
+
+
+# ---------------------------------------------------------------- CDP
+def parse_cdp(payload: bytes) -> dict:
+    """CDP-TLVs (nach dem SNAP-Header) auswerten."""
+    out: dict = {}
+    if len(payload) < 4:
+        return out
+    i = 4  # Version, TTL, Prüfsumme überspringen
+    n = len(payload)
+    while i + 4 <= n:
+        ttype = (payload[i] << 8) | payload[i + 1]
+        tlen = (payload[i + 2] << 8) | payload[i + 3]
+        if tlen < 4:
+            break
+        val = payload[i + 4 : i + tlen]
+        i += tlen
+        if ttype == 1:
+            out["name"] = _txt(val)
+        elif ttype == 3:
+            out["port"] = _txt(val)
+        elif ttype == 6:
+            out["platform"] = _txt(val)
+        elif ttype == 10 and len(val) >= 2:
+            out["vlan"] = (val[0] << 8) | val[1]
+    return out
+
+
+# ---------------------------------------------------------------- einfache Namensextraktion
+def extract_names(payload: bytes) -> list[str]:
+    """Grobe, defensive Namensextraktion aus mDNS/NetBIOS (nur .local / druckbare Labels)."""
+    names: list[str] = []
+    for m in re.finditer(rb"([a-zA-Z0-9][a-zA-Z0-9\-]{1,62})\.(?:local|_tcp|_udp)", payload):
+        names.append(m.group(1).decode("ascii", "replace"))
+    return names
+
+
+# ---------------------------------------------------------------- /sys Link-Info
+def link_info(iface: str) -> dict:
+    def read(path: str) -> str:
+        try:
+            with open(f"/sys/class/net/{iface}/{path}") as f:
+                return f.read().strip()
+        except OSError:
+            return ""
+
+    speed = read("speed")
+    return {
+        "carrier": read("carrier") == "1",
+        "operstate": read("operstate"),
+        "speed": f"{speed} Mbit/s" if speed and speed != "-1" else "",
+        "duplex": read("duplex"),
+        "mac": read("address"),
+    }
+
+
+def own_ipv4(iface: str) -> tuple[str, str] | None:
+    """Eigene IPv4 + Netzmaske des Interfaces (über getifaddrs via ioctl-frei: ip-Befehl)."""
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            ["ip", "-o", "-4", "addr", "show", "dev", iface],
+            capture_output=True, text=True, timeout=4,
+        ).stdout
+        m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)/(\d+)", out)
+        if m:
+            return m.group(1), m.group(2)
+    except Exception:
+        pass
+    return None
+
+
+# ---------------------------------------------------------------- ARP-Sweep
+def arp_sweep(iface: str, my_ip: str, prefix: int, seconds: float = 4.0) -> list[dict]:
+    """Aktiver ARP-Sweep im eigenen /24 (nur wenn prefix >= 24). Sammelt IP->MAC."""
+    if prefix < 24:
+        return []
+    try:
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        s.bind((iface, 0))
+        my_mac = bytes.fromhex(link_info(iface)["mac"].replace(":", ""))
+    except Exception:
+        return []
+    base = ".".join(my_ip.split(".")[:3])
+    src_ip = socket.inet_aton(my_ip)
+    for host in range(1, 255):
+        tgt = socket.inet_aton(f"{base}.{host}")
+        eth = b"\xff\xff\xff\xff\xff\xff" + my_mac + b"\x08\x06"
+        arp = (b"\x00\x01\x08\x00\x06\x04\x00\x01" + my_mac + src_ip
+               + b"\x00\x00\x00\x00\x00\x00" + tgt)
+        try:
+            s.send(eth + arp)
+        except OSError:
+            pass
+    found: dict[str, str] = {}
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        r, _, _ = select.select([s], [], [], 0.3)
+        if not r:
+            continue
+        try:
+            frame = s.recv(2048)
+        except OSError:
+            break
+        if len(frame) >= 42 and frame[12:14] == b"\x08\x06" and frame[20:22] == b"\x00\x02":
+            sender_mac = mac_str(frame[22:28])
+            sender_ip = ".".join(str(x) for x in frame[28:32])
+            found[sender_ip] = sender_mac
+    s.close()
+    return [{"ip": ip, "mac": mac} for ip, mac in sorted(found.items())]
+
+
+# ---------------------------------------------------------------- Haupt-Capture
+def capture(iface: str, seconds: float) -> dict:
+    os.system(f"ip link set dev {iface} up >/dev/null 2>&1")
+    result: dict = {
+        "iface": iface,
+        "link": link_info(iface),
+        "lldp": None,
+        "cdp": None,
+        "stp_root": None,
+        "hosts": [],
+        "names": [],
+        "src_macs": [],
+    }
+    try:
+        s = socket.socket(socket.AF_PACKET, socket.SOCK_RAW, socket.htons(ETH_P_ALL))
+        s.bind((iface, 0))
+    except Exception as exc:
+        result["error"] = f"Socket: {exc}"
+        return result
+
+    src_macs: set[str] = set()
+    names: set[str] = set()
+    hosts: dict[str, dict] = {}
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        r, _, _ = select.select([s], [], [], 0.5)
+        if not r:
+            continue
+        try:
+            frame = s.recv(2048)
+        except OSError:
+            break
+        if len(frame) < 14:
+            continue
+        dst, src, etype = frame[0:6], frame[6:12], (frame[12] << 8) | frame[13]
+        src_macs.add(mac_str(src))
+        body = frame[14:]
+        if etype == LLDP_ETHERTYPE:
+            if result["lldp"] is None:
+                result["lldp"] = parse_lldp(body)
+        elif dst == CDP_MULTICAST:
+            snap = frame[14:]
+            idx = snap.find(b"\xaa\xaa\x03\x00\x00\x0c\x20\x00")
+            if idx != -1 and result["cdp"] is None:
+                result["cdp"] = parse_cdp(snap[idx + 8 :])
+        elif dst == STP_MULTICAST and len(body) >= 3 + 35:
+            bpdu = body[3:]
+            if len(bpdu) >= 24:
+                result["stp_root"] = mac_str(bpdu[18:24])  # Root-Bridge-MAC
+        elif etype == 0x0806 and len(frame) >= 42:  # ARP
+            op = frame[20:22]
+            if op in (b"\x00\x01", b"\x00\x02"):
+                ip = ".".join(str(x) for x in frame[28:32])
+                mac = mac_str(frame[22:28])
+                if ip != "0.0.0.0":
+                    hosts.setdefault(ip, {"ip": ip, "mac": mac, "src": "arp"})
+        elif etype == 0x0800 and len(body) >= 28:  # IPv4
+            proto = body[9]
+            if proto == 17:  # UDP
+                ihl = (body[0] & 0x0F) * 4
+                udp = body[ihl:]
+                if len(udp) >= 8:
+                    sport = (udp[0] << 8) | udp[1]
+                    dport = (udp[2] << 8) | udp[3]
+                    if 5353 in (sport, dport) or 137 in (sport, dport):
+                        for nm in extract_names(udp[8:]):
+                            names.add(nm)
+
+    s.close()
+    result["src_macs"] = sorted(src_macs)
+    result["hosts"] = list(hosts.values())
+    result["names"] = sorted(names)
+    return result
+
+
+def main() -> int:
+    args = sys.argv[1:]
+    if not args:
+        print(json.dumps({"error": "kein Interface angegeben"}))
+        return 1
+    iface = args[0]
+    seconds = 35.0
+    do_sweep = "--sweep" in args
+    if "--capture" in args:
+        try:
+            seconds = float(args[args.index("--capture") + 1])
+        except (ValueError, IndexError):
+            pass
+    seconds = max(3.0, min(120.0, seconds))
+
+    data = capture(iface, seconds)
+
+    if do_sweep and "error" not in data:
+        own = own_ipv4(iface)
+        if own:
+            data["own_ip"] = own[0]
+            sweep = arp_sweep(iface, own[0], int(own[1]))
+            seen = {h["ip"] for h in data["hosts"]}
+            for h in sweep:
+                if h["ip"] not in seen:
+                    h["src"] = "sweep"
+                    data["hosts"].append(h)
+    print(json.dumps(data))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

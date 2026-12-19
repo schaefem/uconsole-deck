@@ -13,6 +13,7 @@ def _builtin() -> list[type[DeckModule]]:
     from .bt_scanner import BtScannerModule
     from .camsearch import CamSearchModule
     from .cc1101 import CC1101Module
+    from .lancheck import LanCheckModule
     from .logbook import LogbookModule
     from .roomcheck import RoomCheckModule
     from .trackers import TrackerModule
@@ -21,7 +22,7 @@ def _builtin() -> list[type[DeckModule]]:
     from .subghz import SubGhzModule
     from .wifi import WifiModule
 
-    return [RoomCheckModule, BtScannerModule, TrackerModule, WifiModule, CamSearchModule, WlanSecModule, CC1101Module, SubGhzModule, GpsModule, SdrModule, LogbookModule, SystemModule]
+    return [RoomCheckModule, BtScannerModule, TrackerModule, WifiModule, CamSearchModule, WlanSecModule, LanCheckModule, CC1101Module, SubGhzModule, GpsModule, SdrModule, LogbookModule, SystemModule]
 
 
 def discover() -> list[DeckModule]:

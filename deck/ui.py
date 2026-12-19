@@ -34,6 +34,7 @@ MODULE_ICONS: dict[str, tuple[str, str, str]] = {
     "camsearch":  ("▗▄▄▄▄▄▖", "▐ (◉) ▌", "▝▀▀▀▀▀▘"),
     "wlansec":    (" ╭┉┉┉╮ ", " │▐█▌│ ", " ╰───╯ "),
     "subghz":     (" ╲ ┃ ╱ ", "  ━┃━  ", "   ┃   "),
+    "lancheck":   ("┌─┲━┱─┐", "│ ┃▚┃ │", "└─┺━┹─┘"),
     "cc1101":     (" ∿ ∿ ∿ ", "∿ ∿ ∿ ∿", " ∿ ∿ ∿ "),
     "gps":        (" ╲  ◦  ", " ◦─⊕─◦ ", "  ◦  ╱ "),
     "sdr":        ("    ▂ ▆", " ▂▄▆█▆ ", "▆█▆▄▂  "),
@@ -42,7 +43,7 @@ MODULE_ICONS: dict[str, tuple[str, str, str]] = {
 }
 MODULE_ACCENT: dict[str, str] = {
     "roomcheck": GREEN, "bt_scanner": CYAN, "trackers": RED, "wifi": CYAN,
-    "camsearch": PURPLE, "wlansec": GOLD, "subghz": GREEN, "cc1101": PURPLE,
+    "camsearch": PURPLE, "wlansec": GOLD, "lancheck": CYAN, "subghz": GREEN, "cc1101": PURPLE,
     "gps": CYAN, "sdr": GREEN, "logbook": ORANGE, "system": CYAN,
 }
 _FALLBACK_ICON = ("╭─────╮", "│  ·  │", "╰─────╯")

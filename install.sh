@@ -63,12 +63,16 @@ echo "Falls neue Gruppen (bluetooth/dialout/spi) dazugekommen sind: einmal ab- u
 # Kamera-Suche: Monitor-Modus-Helfer als root-eigene Kopie + sudo-Regel nur für dieses Programm
 sudo install -d -o root -g root -m 755 /usr/local/lib/uconsole-deck
 sudo install -o root -g root -m 755 "$DIR/scripts/deck-sniff" /usr/local/lib/uconsole-deck/deck-sniff
+sudo install -o root -g root -m 755 "$DIR/scripts/deck-netid" /usr/local/lib/uconsole-deck/deck-netid
 RULE="$(mktemp)"
-echo "$USER ALL=(root) NOPASSWD: /usr/local/lib/uconsole-deck/deck-sniff" > "$RULE"
+{
+  echo "$USER ALL=(root) NOPASSWD: /usr/local/lib/uconsole-deck/deck-sniff"
+  echo "$USER ALL=(root) NOPASSWD: /usr/local/lib/uconsole-deck/deck-netid"
+} > "$RULE"
 if sudo visudo -cf "$RULE" >/dev/null; then
   sudo install -o root -g root -m 440 "$RULE" /etc/sudoers.d/uconsole-deck
 else
-  echo "Warnung: sudo-Regel für die Kamera-Suche ungültig – übersprungen."
+  echo "Warnung: sudo-Regeln für die Root-Helfer ungültig – übersprungen."
 fi
 rm -f "$RULE"
 
