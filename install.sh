@@ -4,7 +4,7 @@
 # Danach Updates per:  deck --update   oder im Deck unter System → u
 set -euo pipefail
 
-REPO_URL="${1:?Bitte Repo-URL angeben}"
+REPO_URL="${1:-}"   # nur für die Erstinstallation nötig; im vorhandenen Repo leer lassen
 DIR="$HOME/uconsole-deck"
 VENV="$HOME/.venvs/deck"
 
@@ -28,8 +28,12 @@ fi
 
 if [ -d "$DIR/.git" ]; then
   git -C "$DIR" pull --ff-only
-else
+elif [ -n "$REPO_URL" ]; then
   git clone "$REPO_URL" "$DIR"
+else
+  echo "Fehler: $DIR existiert nicht und keine Repo-URL angegeben." >&2
+  echo "Erstinstallation:  bash install.sh https://github.com/<user>/uconsole-deck.git" >&2
+  exit 1
 fi
 
 python3 -m venv "$VENV"
